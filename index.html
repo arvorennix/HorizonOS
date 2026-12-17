@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Horizon</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wdth,wght@8..144,100..150,100..1000&display=swap" rel="stylesheet">
+<style>
+  /* Material You 3 dark scheme tokens (baseline) */
+  :root {
+    --md-sys-color-primary: #D0BCFF;
+    --md-sys-color-on-primary: #381E72;
+    --md-sys-color-surface: #000000;
+    --md-sys-color-on-surface: #E6E0E9;
+    --md-sys-color-on-surface-variant: #CAC4D0;
+    --md-sys-color-surface-container-high: #2B2930;
+    --md-sys-color-secondary-container: #4A4458;
+    --md-sys-color-on-secondary-container: #E8DEF8;
+
+    --hz-font: "Roboto Flex", system-ui, sans-serif;
+    --hz-tile: 21vmin;
+    --hz-gap: 3.4vmin;
+    --hz-spring: cubic-bezier(.34, 1.56, .64, 1);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; background: #000; overscroll-behavior: none; }
+  body {
+    font-family: var(--hz-font);
+    font-variation-settings: "wdth" 110, "opsz" 48;
+    color: var(--md-sys-color-on-surface);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    user-select: none; -webkit-user-select: none;
+  }
+  .launchpad {
+    min-height: 100%;
+    display: grid;
+    place-content: center;
+    padding: 5vmin;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, var(--hz-tile));
+    gap: var(--hz-gap) calc(var(--hz-gap) * 1.2);
+    justify-content: center;
+    max-width: 100%;
+  }
+  .app {
+    all: unset;
+    position: relative;
+    display: flex; flex-direction: column; align-items: center;
+    gap: 1.6vmin;
+    width: var(--hz-tile);
+    cursor: pointer;
+    transition: transform .45s var(--hz-spring);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .app:active { transform: scale(.92); transition-duration: .12s; }
+  .tile {
+    position: relative;
+    width: 100%; aspect-ratio: 1;
+    display: grid; place-items: center;
+    border-radius: 30%;
+    corner-shape: squircle;
+    background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-primary);
+    overflow: hidden;
+    --md-ripple-hover-color: var(--md-sys-color-on-surface);
+    --md-ripple-pressed-color: var(--md-sys-color-on-surface);
+  }
+  .tile md-ripple { border-radius: inherit; }
+  .app:focus-visible .tile { outline: .6vmin solid var(--md-sys-color-primary); outline-offset: .5vmin; }
+  .icon { width: 54%; height: 54%; display: grid; place-items: center; transform-origin: 50% 60%; }
+  .icon svg { width: 100%; height: 100%; display: block; }
+  .icon svg * { transform-box: fill-box; }
+
+  /* Icons are animatable by default: each icon plays this on press, and any
+     animation can be attached to .icon / .icon svg parts by class later. */
+  .app.playing .icon { animation: hz-pop .6s var(--hz-spring); }
+  @keyframes hz-pop {
+    0%   { transform: scale(1) rotate(0); }
+    35%  { transform: scale(1.22) rotate(-6deg); }
+    70%  { transform: scale(.96) rotate(3deg); }
+    100% { transform: scale(1) rotate(0); }
+  }
+  .label {
+    font-size: clamp(14px, 2.6vmin, 40px);
+    font-weight: 500;
+    font-variation-settings: "wdth" 108, "opsz" 24;
+    letter-spacing: .01em;
+    color: var(--md-sys-color-on-surface);
+    text-align: center;
+    line-height: 1.15;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .app, .app.playing .icon { animation: none; transition: none; }
+  }
+</style>
+</head>
+<body>
+<main class="launchpad">
+  <div class="grid" id="grid"></div>
+</main>
+
+<script>
+  const APPS = [
+    { id: "camera",            label: "Camera" },
+    { id: "photos",            label: "Photos" },
+    { id: "music",             label: "Music" },
+    { id: "clock",             label: "Clock" },
+    { id: "calendar",          label: "Calendar" },
+    { id: "weather",           label: "Weather" },
+    { id: "news",              label: "News" },
+    { id: "reminders",         label: "Reminders" },
+    { id: "sticky-notes",      label: "Sticky Notes" },
+    { id: "games",             label: "Games" },
+    { id: "settings",          label: "Settings" },
+    { id: "dev-kit",           label: "Material You Dev Kit" },
+    { id: "return-to-android", label: "Return to Android" }
+  ];
+
+  const grid = document.getElementById("grid");
+
+  async function loadIcon(id, into) {
+    try {
+      const res = await fetch(`icons/${id}.svg`);
+      if (!res.ok) throw 0;
+      into.innerHTML = await res.text();
+    } catch (e) { /* icon file not placed yet */ }
+  }
+
+  function launch(id, el) {
+    el.classList.remove("playing"); void el.offsetWidth; el.classList.add("playing");
+    if (id === "return-to-android") {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      setTimeout(() => window.close(), 350);
+      return;
+    }
+    window.dispatchEvent(new CustomEvent("horizon:launch", { detail: { id } }));
+  }
+
+  for (const app of APPS) {
+    const b = document.createElement("button");
+    b.className = "app";
+    b.dataset.app = app.id;
+    b.setAttribute("aria-label", app.label);
+    b.innerHTML = `
+      <span class="tile">
+        <md-ripple></md-ripple>
+        <span class="icon"></span>
+      </span>
+      <span class="label">${app.label}</span>`;
+    b.addEventListener("click", () => launch(app.id, b));
+    b.addEventListener("animationend", () => b.classList.remove("playing"));
+    grid.appendChild(b);
+    loadIcon(app.id, b.querySelector(".icon"));
+  }
+
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+</script>
+<script type="module">
+  import("https://cdn.jsdelivr.net/npm/@material/web@2.3.0/ripple/ripple.js/+esm").catch(() => {});
+</script>
+</body>
+</html>
