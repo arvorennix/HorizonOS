@@ -1,4 +1,4 @@
-const CACHE = "horizon-v1";
+const CACHE = "horizon-v2";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

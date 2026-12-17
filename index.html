@@ -3,104 +3,110 @@
 <head>
 <meta charset="utf-8">
 <title>Horizon</title>
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#000000">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wdth,wght@8..144,100..150,100..1000&display=swap" rel="stylesheet">
 <style>
-  /* Material You 3 dark scheme tokens (baseline) */
   :root {
-    --md-sys-color-primary: #D0BCFF;
-    --md-sys-color-on-primary: #381E72;
-    --md-sys-color-surface: #000000;
     --md-sys-color-on-surface: #E6E0E9;
-    --md-sys-color-on-surface-variant: #CAC4D0;
-    --md-sys-color-surface-container-high: #2B2930;
-    --md-sys-color-secondary-container: #4A4458;
-    --md-sys-color-on-secondary-container: #E8DEF8;
-
     --hz-font: "Roboto Flex", system-ui, sans-serif;
     --hz-tile: 21vmin;
     --hz-gap: 3.4vmin;
-    --hz-spring: cubic-bezier(.34, 1.56, .64, 1);
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { height: 100%; margin: 0; background: #000; overscroll-behavior: none; }
+  html, body {
+    height: 100%; margin: 0; background: #000; overflow: hidden;
+    overscroll-behavior: none; touch-action: none;
+  }
   body {
     font-family: var(--hz-font);
     font-variation-settings: "wdth" 110, "opsz" 48;
     color: var(--md-sys-color-on-surface);
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     user-select: none; -webkit-user-select: none;
   }
-  .launchpad {
-    min-height: 100%;
-    display: grid;
-    place-content: center;
-    padding: 5vmin;
+
+  /* Frosted layer: invisible until the swipe up */
+  .frost {
+    position: fixed; inset: 0;
+    background: rgba(255,255,255,.10);
+    -webkit-backdrop-filter: blur(48px) saturate(1.6);
+    backdrop-filter: blur(48px) saturate(1.6);
+    opacity: 0; pointer-events: none;
+    transition: opacity .6s ease;
   }
+  body.open .frost { opacity: 1; }
+
+  .launchpad {
+    position: fixed; inset: 0;
+    display: grid; place-content: center;
+    padding: 5vmin;
+    padding-top: calc(5vmin + env(safe-area-inset-top));
+    padding-bottom: calc(5vmin + env(safe-area-inset-bottom));
+    pointer-events: none;
+    overflow-y: auto;
+    touch-action: pan-y;
+  }
+  body.open .launchpad { pointer-events: auto; }
+
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, var(--hz-tile));
     gap: var(--hz-gap) calc(var(--hz-gap) * 1.2);
     justify-content: center;
-    max-width: 100%;
   }
+
   .app {
     all: unset;
-    position: relative;
     display: flex; flex-direction: column; align-items: center;
     gap: 1.6vmin;
     width: var(--hz-tile);
     cursor: pointer;
-    transition: transform .45s var(--hz-spring);
-    -webkit-tap-highlight-color: transparent;
+    opacity: 0;
+    transform: scale(1.35);
+    filter: blur(6px);
   }
-  .app:active { transform: scale(.92); transition-duration: .12s; }
-  .tile {
+  body.open .app {
+    animation: hz-in .75s cubic-bezier(.2,.8,.2,1) forwards;
+    animation-delay: calc(var(--i) * 35ms + 80ms);
+  }
+  @keyframes hz-in {
+    to { opacity: 1; transform: scale(1); filter: blur(0); }
+  }
+
+  .icon-wrap {
     position: relative;
     width: 100%; aspect-ratio: 1;
-    display: grid; place-items: center;
-    border-radius: 30%;
-    corner-shape: squircle;
-    background: var(--md-sys-color-surface-container-high);
-    color: var(--md-sys-color-primary);
-    overflow: hidden;
-    --md-ripple-hover-color: var(--md-sys-color-on-surface);
-    --md-ripple-pressed-color: var(--md-sys-color-on-surface);
   }
-  .tile md-ripple { border-radius: inherit; }
-  .app:focus-visible .tile { outline: .6vmin solid var(--md-sys-color-primary); outline-offset: .5vmin; }
-  .icon { width: 54%; height: 54%; display: grid; place-items: center; transform-origin: 50% 60%; }
-  .icon svg { width: 100%; height: 100%; display: block; }
-  .icon svg * { transform-box: fill-box; }
+  .icon { width: 100%; height: 100%; display: block; }
+  .icon svg { width: 100%; height: 100%; display: block; overflow: visible; }
 
-  /* Icons are animatable by default: each icon plays this on press, and any
-     animation can be attached to .icon / .icon svg parts by class later. */
-  .app.playing .icon { animation: hz-pop .6s var(--hz-spring); }
-  @keyframes hz-pop {
-    0%   { transform: scale(1) rotate(0); }
-    35%  { transform: scale(1.22) rotate(-6deg); }
-    70%  { transform: scale(.96) rotate(3deg); }
-    100% { transform: scale(1) rotate(0); }
+  /* Tap = highlight only. Gone the moment you let go. */
+  .icon-wrap::after {
+    content: ""; position: absolute; inset: 0;
+    border-radius: 22%;
+    background: rgba(255,255,255,.28);
+    opacity: 0;
   }
+  .app.pressed .icon-wrap::after { opacity: 1; }
+
   .label {
     font-size: clamp(14px, 2.6vmin, 40px);
     font-weight: 500;
     font-variation-settings: "wdth" 108, "opsz" 24;
     letter-spacing: .01em;
-    color: var(--md-sys-color-on-surface);
     text-align: center;
     line-height: 1.15;
   }
   @media (prefers-reduced-motion: reduce) {
-    .app, .app.playing .icon { animation: none; transition: none; }
+    body.open .app { animation-duration: .01s; animation-delay: 0s; }
   }
 </style>
 </head>
 <body>
+<div class="frost"></div>
 <main class="launchpad">
   <div class="grid" id="grid"></div>
 </main>
@@ -124,45 +130,75 @@
 
   const grid = document.getElementById("grid");
 
+  // Inline the SVG and give its internal ids a unique prefix so icons
+  // that reuse ids (gradients, clip paths, masks) don't break each other.
   async function loadIcon(id, into) {
     try {
       const res = await fetch(`icons/${id}.svg`);
       if (!res.ok) throw 0;
-      into.innerHTML = await res.text();
+      let svg = await res.text();
+      svg = svg.replace(/<\?xml[^>]*\?>/g, "").replace(/<!DOCTYPE[^>]*>/gi, "");
+      const ids = [...svg.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
+      for (const old of ids) {
+        const neu = `${id}-${old}`;
+        const esc = old.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        svg = svg
+          .replace(new RegExp(`id="${esc}"`, "g"), `id="${neu}"`)
+          .replace(new RegExp(`url\\(#${esc}\\)`, "g"), `url(#${neu})`)
+          .replace(new RegExp(`href="#${esc}"`, "g"), `href="#${neu}"`);
+      }
+      into.innerHTML = svg;
+      const el = into.querySelector("svg");
+      if (el) {
+        el.removeAttribute("width");
+        el.removeAttribute("height");
+        if (!el.getAttribute("viewBox")) el.setAttribute("viewBox", "0 0 100 100");
+        el.setAttribute("preserveAspectRatio", "xMidYMid meet");
+      }
     } catch (e) { /* icon file not placed yet */ }
   }
 
-  function launch(id, el) {
-    el.classList.remove("playing"); void el.offsetWidth; el.classList.add("playing");
+  function launch(id) {
     if (id === "return-to-android") {
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-      setTimeout(() => window.close(), 350);
+      setTimeout(() => window.close(), 150);
       return;
     }
     window.dispatchEvent(new CustomEvent("horizon:launch", { detail: { id } }));
   }
 
-  for (const app of APPS) {
+  APPS.forEach((app, i) => {
     const b = document.createElement("button");
     b.className = "app";
-    b.dataset.app = app.id;
+    b.style.setProperty("--i", i);
     b.setAttribute("aria-label", app.label);
     b.innerHTML = `
-      <span class="tile">
-        <md-ripple></md-ripple>
-        <span class="icon"></span>
-      </span>
+      <span class="icon-wrap"><span class="icon"></span></span>
       <span class="label">${app.label}</span>`;
-    b.addEventListener("click", () => launch(app.id, b));
-    b.addEventListener("animationend", () => b.classList.remove("playing"));
+    const press = () => b.classList.add("pressed");
+    const release = () => b.classList.remove("pressed");
+    b.addEventListener("pointerdown", press);
+    b.addEventListener("pointerup", release);
+    b.addEventListener("pointerleave", release);
+    b.addEventListener("pointercancel", release);
+    b.addEventListener("click", () => launch(app.id));
     grid.appendChild(b);
     loadIcon(app.id, b.querySelector(".icon"));
-  }
+  });
+
+  // Swipe up to open
+  let startY = null;
+  addEventListener("pointerdown", e => { if (!document.body.classList.contains("open")) startY = e.clientY; });
+  addEventListener("pointermove", e => {
+    if (startY !== null && startY - e.clientY > 60) {
+      document.body.classList.add("open");
+      startY = null;
+    }
+  });
+  addEventListener("pointerup", () => { startY = null; });
+  addEventListener("pointercancel", () => { startY = null; });
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-</script>
-<script type="module">
-  import("https://cdn.jsdelivr.net/npm/@material/web@2.3.0/ripple/ripple.js/+esm").catch(() => {});
 </script>
 </body>
 </html>
