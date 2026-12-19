@@ -858,12 +858,13 @@
 .lp-grid {
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
+  overflow: hidden;
+  touch-action: manipulation;
   display: grid;
-  grid-auto-rows: max-content;
-  align-content: start;
+  grid-template-columns: repeat(var(--lp-cols, 8), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--lp-rows, 3), max-content);
+  gap: var(--lp-gap-y, 6px) var(--lp-gap-x, 8px);
+  align-content: space-between;
 }
 
 .lp-app {
@@ -871,38 +872,53 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 0;
   overflow: hidden;
   isolation: isolate;
   color: var(--md-sys-color-on-surface);
-  will-change: transform, opacity;
+  will-change: transform, opacity, filter;
 }
 
 .lp-app__icon {
   display: block;
+  position: relative;
   flex: none;
+  width: var(--lp-icon, 72px);
+  height: var(--lp-icon, 72px);
+  border-radius: 24%;
   overflow: hidden;
-  background: var(--md-sys-color-surface-container-high);
+  background: transparent;
 }
 
-.lp-app__icon img { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.lp-app__icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  transform: scale(var(--icon-crop, 1.17));
+  transform-origin: 50% 50%;
+}
 
 .lp-app__label {
   flex: none;
   max-width: 100%;
-  line-height: 1.25;
+  font-size: max(10px, calc(11 * var(--px)));
+  line-height: 1.18;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .lp-app__pin {
   position: absolute;
-  top: calc(7 * var(--px));
-  right: calc(9 * var(--px));
-  width: calc(8 * var(--px));
-  height: calc(8 * var(--px));
+  top: 3%;
+  right: 3%;
+  width: max(7px, calc(8 * var(--px)));
+  height: max(7px, calc(8 * var(--px)));
   border-radius: 50%;
   background: var(--md-sys-color-primary);
-  box-shadow: 0 0 0 calc(2 * var(--px)) var(--md-sys-color-surface);
+  box-shadow: 0 0 0 max(1.5px, calc(2 * var(--px))) rgba(255, 255, 255, 0.9), 0 calc(1 * var(--px)) calc(4 * var(--px)) rgba(0, 0, 0, 0.4);
 }
 
 /* --------------------------------------------------------------------------
@@ -984,12 +1000,12 @@
   flex: none;
   border-radius: 24%;
   overflow: hidden;
-  background: var(--md-sys-color-surface-container-high);
+  background: transparent;
   box-shadow: 0 calc(18 * var(--px)) calc(44 * var(--px)) rgba(0, 0, 0, 0.42), 0 0 0 calc(1 * var(--px)) rgba(255, 255, 255, 0.1);
   will-change: transform;
 }
 
-#app-splash-icon-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#app-splash-icon-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; transform: scale(var(--icon-crop, 1.17)); }
 
 .app-splash strong {
   font-size: calc(22 * var(--px));

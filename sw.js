@@ -1,6 +1,6 @@
 /* HorizonOS V1 — offline cache-first Service Worker */
-const CACHE_NAME = 'horizon-os-shell-v7';
-const DATA_CACHE = 'horizon-os-data-v7';
+const CACHE_NAME = 'horizon-os-shell-v8';
+const DATA_CACHE = 'horizon-os-data-v8';
 
 const APP_SHELL = [
   './',

@@ -2076,30 +2076,175 @@ function buildDock() {
     </button>`;
 }
 
+// Launchpad order: grouped by genre, with Return always the very last app.
+const APP_GENRE_ORDER = [
+  'home', 'clock', 'calendar', 'reminders', 'weather', 'news',
+  'camera', 'photos', 'picture-frame', 'music',
+  'games', 'game-center',
+  'notes', 'widget-board', 'app-store', 'dev-kit', 'tips',
+  'settings', 'customizer',
+];
+
+function sortedApps() {
+  const rank = new Map(APP_GENRE_ORDER.map((id, i) => [id, i]));
+  return APPS.slice().sort((a, b) => {
+    if (a.id === 'return') return 1;
+    if (b.id === 'return') return -1;
+    const ra = rank.has(a.id) ? rank.get(a.id) : 500;
+    const rb = rank.has(b.id) ? rank.get(b.id) : 500;
+    if (ra !== rb) return ra - rb;
+    return a.name.localeCompare(b.name);
+  });
+}
+
 function filteredApps(query = '') {
   const q = String(query || '').trim().toLowerCase();
-  if (!q) return APPS.slice();
-  return APPS.filter((a) => a.name.toLowerCase().includes(q) || String(a.blurb || '').toLowerCase().includes(q));
+  const list = sortedApps();
+  if (!q) return list;
+  return list.filter((a) => a.name.toLowerCase().includes(q) || String(a.blurb || '').toLowerCase().includes(q));
 }
 
 function buildLaunchpad(query = lpSearch.value) {
   const list = filteredApps(query);
-  launchpadGrid.innerHTML = list.map((a, i) => `
-    <button class="lp-app ripple-host${state.dock.includes(a.id) ? ' is-pinned' : ''}" type="button" data-app-id="${escapeHTML(a.id)}" style="--i:${i}" aria-label="Open ${escapeHTML(a.name)}">
-      <span class="lp-app__icon"><img src="apps/icons/${escapeHTML(a.id)}.png" alt="" draggable="false" decoding="async"></span>
+  launchpadGrid.innerHTML = list.map((a) => {
+    const pinned = state.dock.includes(a.id);
+    return `
+    <button class="lp-app ripple-host${pinned ? ' is-pinned' : ''}" type="button" data-app-id="${escapeHTML(a.id)}" aria-label="Open ${escapeHTML(a.name)}">
+      <span class="lp-app__icon"><img src="apps/icons/${escapeHTML(a.id)}.png" alt="" draggable="false" decoding="async">${pinned ? '<span class="lp-app__pin" aria-hidden="true"></span>' : ''}</span>
       <span class="lp-app__label">${escapeHTML(a.name)}</span>
-      ${state.dock.includes(a.id) ? '<span class="lp-app__pin" aria-hidden="true"></span>' : ''}
-    </button>`).join('');
+    </button>`;
+  }).join('');
   lpEmpty.hidden = list.length > 0;
   lpSearchClear.hidden = !query;
+  layoutLaunchpad();
 }
 
-function dockButtonRect() {
-  const b = appDock.querySelector('[data-dock-launchpad]');
-  return b ? b.getBoundingClientRect() : null;
+// Fit every app on screen at the largest possible icon size. No scrolling.
+// The grid skips cells under the dock and pins Return to the bottom-right cell.
+function layoutLaunchpad() {
+  const items = Array.from(launchpadGrid.querySelectorAll('.lp-app'));
+  const n = items.length;
+  const kbOpen = softKb.classList.contains('is-open') && isLaunchpadOpen();
+  const kbH = kbOpen ? softKb.offsetHeight + 8 * uiScale : 0;
+  launchpadEl.style.setProperty('--lp-kb', `${Math.round(kbH)}px`);
+  const gridW = launchpadGrid.clientWidth;
+  const gridH = launchpadGrid.clientHeight;
+  if (!n || gridW < 20 || gridH < 20) return;
+
+  const px = uiScale;
+  let dock = null;
+  if (appDock.classList.contains('is-visible')) {
+    const ds = getComputedStyle(appDock);
+    const dl = parseFloat(ds.left) || 0;
+    const db = parseFloat(ds.bottom) || 0;
+    const dw = appDock.offsetWidth;
+    const dh = appDock.offsetHeight;
+    if (dw > 0 && dh > 0) {
+      dock = { left: dl, right: dl + dw, top: window.innerHeight - db - dh, bottom: window.innerHeight - db };
+    }
+  }
+  const gridRect = launchpadGrid.getBoundingClientRect();
+  const gridLeft = gridRect.left;
+  const gridTop = gridRect.top;
+  const labelEl = items[0].querySelector('.lp-app__label');
+  const labelFont = labelEl ? (parseFloat(getComputedStyle(labelEl).fontSize) || 11 * px) : 11 * px;
+  const labelReserve = labelFont * 1.18 + 4 * px + 2;
+  const maxIcon = Math.max(48, 124 * px);
+  const hasReturn = items.some((el) => el.dataset.appId === 'return');
+
+  const compute = (useDock) => {
+    let found = null;
+    const firstCols = n < 4 ? 4 : 1;
+    for (let cols = firstCols; cols <= Math.max(n, 4); cols++) {
+      const gapX = Math.max(4 * px, Math.min(14 * px, gridW * 0.011));
+      const gapY = Math.max(4 * px, Math.min(12 * px, gridH * 0.022));
+      const cw = (gridW - gapX * (cols - 1)) / cols;
+      if (cw < 22 * px) break;
+      for (let rows = 1; rows <= n; rows++) {
+        const ch = (gridH - gapY * (rows - 1)) / rows;
+        if (ch - labelReserve < 12 * px) break;
+        const blocked = (r, c) => {
+          if (!useDock || !dock) return false;
+          const x0 = gridLeft + c * (cw + gapX);
+          const x1 = x0 + cw;
+          const y0 = gridTop + r * (ch + gapY);
+          const y1 = y0 + ch;
+          const m = 4 * px;
+          return !(x1 <= dock.left - m || x0 >= dock.right + m || y1 <= dock.top - m || y0 >= dock.bottom + m);
+        };
+        if (hasReturn && blocked(rows - 1, cols - 1)) continue;
+        let usable = 0;
+        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (!blocked(r, c)) usable++;
+        if (usable < n) continue;
+        const icon = Math.min(cw - 2 * px, ch - labelReserve, maxIcon);
+        if (icon < 12 * px) continue;
+        const extra = usable - n;
+        const better = !found
+          || icon > found.icon + 0.75
+          || (Math.abs(icon - found.icon) <= 0.75 && (extra < found.extra || (extra === found.extra && cols < found.cols)));
+        if (better) found = { cols, rows, cw, ch, gapX, gapY, icon, extra, blocked };
+        break;
+      }
+    }
+    return found;
+  };
+  const best = compute(true) || compute(false);
+  if (!best) {
+    // No room for a full fit (tiny window plus keyboard): fall back to a
+    // scrollable grid instead of clipping the apps away.
+    launchpadGrid.classList.add('is-overflow');
+    ['--lp-cols', '--lp-rows', '--lp-gap-x', '--lp-gap-y', '--lp-icon'].forEach((name) => launchpadGrid.style.removeProperty(name));
+    items.forEach((el) => { el.style.gridColumn = ''; el.style.gridRow = ''; });
+    return;
+  }
+  launchpadGrid.classList.remove('is-overflow');
+
+  launchpadGrid.style.setProperty('--lp-cols', String(best.cols));
+  launchpadGrid.style.setProperty('--lp-rows', String(best.rows));
+  launchpadGrid.style.setProperty('--lp-gap-x', `${best.gapX.toFixed(2)}px`);
+  launchpadGrid.style.setProperty('--lp-gap-y', `${best.gapY.toFixed(2)}px`);
+  launchpadGrid.style.setProperty('--lp-icon', `${Math.max(12, Math.floor(best.icon))}px`);
+
+  const returnEl = hasReturn ? items.find((el) => el.dataset.appId === 'return') : null;
+  const regular = returnEl ? items.filter((el) => el !== returnEl) : items;
+  const returnCell = returnEl ? { r: best.rows - 1, c: best.cols - 1 } : null;
+  const freeCells = [];
+  for (let r = 0; r < best.rows; r++) {
+    for (let c = 0; c < best.cols; c++) {
+      if (best.blocked(r, c)) continue;
+      if (returnCell && r === returnCell.r && c === returnCell.c) continue;
+      freeCells.push({ r, c });
+    }
+  }
+  // Return stays bottom-right; the remaining apps fill toward it so any unused
+  // cells sit at the start of the bottom row beside the dock.
+  let chosen;
+  if (returnEl) {
+    const drop = new Set();
+    let extra = freeCells.length - regular.length;
+    for (let r = best.rows - 1; r >= 0 && extra > 0; r--) {
+      const rowIdx = [];
+      freeCells.forEach((cell, i) => { if (cell.r === r) rowIdx.push(i); });
+      const k = Math.min(extra, rowIdx.length);
+      for (let i = 0; i < k; i++) drop.add(rowIdx[i]);
+      extra -= k;
+    }
+    chosen = freeCells.filter((_, i) => !drop.has(i));
+  } else {
+    chosen = freeCells.slice(0, regular.length);
+  }
+  const place = (el, cell) => {
+    if (!cell) { el.style.gridColumn = ''; el.style.gridRow = ''; return; }
+    el.style.gridColumn = `${cell.c + 1} / span 1`;
+    el.style.gridRow = `${cell.r + 1} / span 1`;
+  };
+  regular.forEach((el, i) => place(el, chosen[i]));
+  if (returnEl) place(returnEl, returnCell);
 }
 
-function openLaunchpad(originEl = null) {
+window.addEventListener('resize', () => { if (isLaunchpadOpen()) layoutLaunchpad(); });
+
+function openLaunchpad() {
   if (overlayOpen() || isLaunchpadOpen()) return;
   app.dataset.launchpad = 'open';
   launchpadEl.setAttribute('aria-hidden', 'false');
@@ -2111,34 +2256,32 @@ function openLaunchpad(originEl = null) {
   window.clearTimeout(islandTimer);
   window.clearTimeout(lpCloseAnim);
   lpSearch.value = '';
-  buildLaunchpad('');
   buildDock();
+  buildLaunchpad('');
   renderIsland();
-  launchpadGrid.scrollTop = 0;
   try { launchpadEl.getAnimations({ subtree: false }).forEach((a) => a.cancel()); } catch (_) { /* ignore */ }
-  // Each app flies out of the Launchpad icon to its place on the grid, like iOS.
-  const origin = (originEl && originEl.getBoundingClientRect ? originEl.getBoundingClientRect() : null) || dockButtonRect();
-  const ox = origin && origin.width ? origin.left + origin.width / 2 : window.innerWidth * 0.3;
-  const oy = origin && origin.width ? origin.top + origin.height / 2 : window.innerHeight;
-  try {
-    Array.from(launchpadGrid.querySelectorAll('.lp-app')).forEach((el) => {
-      el.getAnimations().forEach((a) => { try { a.cancel(); } catch (_) { /* ignore */ } });
-      const icon = el.querySelector('.lp-app__icon') || el;
-      const r = icon.getBoundingClientRect();
-      const dx = ox - (r.left + r.width / 2);
-      const dy = oy - (r.top + r.height / 2);
-      const idx = Number(el.style.getPropertyValue('--i')) || 0;
-      el.animate([
-        { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(0.14)`, opacity: 0 },
-        { transform: 'translate(0, 0) scale(1.04)', opacity: 1, offset: 0.78 },
-        { transform: 'translate(0, 0) scale(1)', opacity: 1 },
-      ], { duration: 560, delay: 40 + idx * 22, easing: 'cubic-bezier(0.16, 0.84, 0.24, 1)', fill: 'backwards' });
-    });
-    ['.lp-head', '.lp-search'].forEach((sel, idx) => {
-      const el = launchpadEl.querySelector(sel);
-      if (el) el.animate([{ opacity: 0, transform: 'translateY(-10px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 40 + idx * 45, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)', fill: 'backwards' });
-    });
-  } catch (_) { /* no WAAPI */ }
+  // Every app enters together: soft fade, blur clearing, and a small settle.
+  const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const items = Array.from(launchpadGrid.querySelectorAll('.lp-app'));
+  items.forEach((el) => el.getAnimations().forEach((a) => { try { a.cancel(); } catch (_) { /* ignore */ } }));
+  if (!reduceMotion) {
+    try {
+      const lift = Math.round(18 * uiScale);
+      const blur = Math.max(10, Math.round(18 * uiScale));
+      items.forEach((el) => {
+        el.animate([
+          { opacity: 0, transform: `translateY(${lift}px) scale(0.78)`, filter: `blur(${blur}px)`, offset: 0, easing: 'cubic-bezier(0.32, 0.05, 0.24, 1)' },
+          { opacity: 1, transform: 'translateY(0) scale(1.025)', filter: 'blur(0px)', offset: 0.6, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' },
+          { opacity: 1, transform: 'translateY(0) scale(1)', filter: 'blur(0px)', offset: 1 },
+        ], { duration: 760, delay: 20, fill: 'backwards' });
+      });
+      const head = launchpadEl.querySelector('.lp-head');
+      if (head) head.animate([
+        { opacity: 0, transform: 'translateY(-10px)', filter: `blur(${Math.max(4, Math.round(blur * 0.45))}px)` },
+        { opacity: 1, transform: 'none', filter: 'blur(0px)' },
+      ], { duration: 560, delay: 10, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards' });
+    } catch (_) { /* no WAAPI */ }
+  }
   window.requestAnimationFrame(() => {
     const first = launchpadGrid.querySelector('.lp-app');
     if (first) { try { first.focus({ preventScroll: true }); } catch (_) { /* ignore */ } }
@@ -2147,21 +2290,19 @@ function openLaunchpad(originEl = null) {
 
 function closeLaunchpad(skipResume = false) {
   if (!isLaunchpadOpen()) return;
-  // Apps fly back toward the dock icon as the Launchpad closes.
-  try {
-    const origin = dockButtonRect();
-    const ox = origin ? origin.left + origin.width / 2 : window.innerWidth * 0.3;
-    const oy = origin ? origin.top + origin.height / 2 : window.innerHeight;
-    Array.from(launchpadGrid.querySelectorAll('.lp-app')).forEach((el, i) => {
-      el.getAnimations().forEach((a) => { try { a.cancel(); } catch (_) { /* ignore */ } });
-      const icon = el.querySelector('.lp-app__icon') || el;
-      const r = icon.getBoundingClientRect();
-      el.animate([
-        { transform: 'translate(0, 0) scale(1)', opacity: 1 },
-        { transform: `translate(${(ox - (r.left + r.width / 2)).toFixed(1)}px, ${(oy - (r.top + r.height / 2)).toFixed(1)}px) scale(0.12)`, opacity: 0 },
-      ], { duration: 260, delay: Math.min(i, 40) * 4, easing: 'cubic-bezier(0.3, 0, 0.8, 0.15)', fill: 'forwards' });
-    });
-  } catch (_) { /* no WAAPI */ }
+  const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const items = Array.from(launchpadGrid.querySelectorAll('.lp-app'));
+  items.forEach((el) => el.getAnimations().forEach((a) => { try { a.cancel(); } catch (_) { /* ignore */ } }));
+  if (!reduceMotion) {
+    try {
+      items.forEach((el) => {
+        el.animate([
+          { opacity: 1, transform: 'none', filter: 'blur(0px)' },
+          { opacity: 0, transform: 'scale(0.9)', filter: 'blur(10px)' },
+        ], { duration: 230, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' });
+      });
+    } catch (_) { /* no WAAPI */ }
+  }
   app.dataset.launchpad = 'closing';
   window.clearTimeout(lpCloseAnim);
   lpCloseAnim = window.setTimeout(() => {
@@ -2176,9 +2317,9 @@ function closeLaunchpad(skipResume = false) {
   buildDock();
 }
 
-function toggleLaunchpad(originEl = null) {
+function toggleLaunchpad() {
   if (isLaunchpadOpen()) closeLaunchpad();
-  else openLaunchpad(originEl);
+  else openLaunchpad();
 }
 
 function setDockFromEvent(clientX, clientY) {
@@ -2303,7 +2444,7 @@ window.addEventListener('touchmove', (event) => {
 appDock.addEventListener('click', (event) => {
   if (performance.now() - dockDragAt < 300) { event.preventDefault(); event.stopPropagation(); return; }
   const launchBtn = event.target.closest('[data-dock-launchpad]');
-  if (launchBtn) { toggleLaunchpad(launchBtn); return; }
+  if (launchBtn) { toggleLaunchpad(); return; }
   const appBtn = event.target.closest('[data-dock-app]');
   if (appBtn) openApp(appBtn.dataset.dockApp, appBtn.querySelector('.dock-app__icon') || appBtn);
 });
@@ -2392,6 +2533,8 @@ function resetAppSurface() {
   delete appSurface.dataset.dragY;
   appWindow.classList.remove('is-revealed');
   appWindow.style.transition = '';
+  appWindow.style.transform = '';
+  appWindow.style.opacity = '';
   appSplash.classList.remove('is-gone', 'is-centered', 'is-stuck', 'is-doing');
   try { appSplash.getAnimations?.().forEach((a) => { try { a.cancel(); } catch (_) { /* ignore */ } }); } catch (_) { /* ignore */ }
   appSplash.style.transition = '';
@@ -3385,6 +3528,7 @@ const KB_SYMBOLS = [
   ['.', ',', '?', '!', "'", '"', '#'],
 ];
 let kbTarget = null;
+let kbHideTimer = 0;
 let kbShift = false;
 let kbMode = 'abc';
 let kbBuilt = false;
@@ -3429,12 +3573,14 @@ function renderSoftKeyboard() {
 
 function openSoftKeyboard(target) {
   if (!target) return;
+  window.clearTimeout(kbHideTimer);
   kbTarget = target;
   try { target.readOnly = true; target.setAttribute('inputmode', 'none'); } catch (_) { /* ignore */ }
   if (!kbBuilt) { kbBuilt = true; renderSoftKeyboard(); }
   softKb.classList.add('is-open');
   softKb.setAttribute('aria-hidden', 'false');
   document.body.classList.add('kb-open');
+  if (isLaunchpadOpen()) layoutLaunchpad();
   window.setTimeout(() => {
     try {
       const r = target.getBoundingClientRect();
@@ -3445,10 +3591,12 @@ function openSoftKeyboard(target) {
 }
 
 function closeSoftKeyboard() {
+  window.clearTimeout(kbHideTimer);
   softKb.classList.remove('is-open');
   softKb.setAttribute('aria-hidden', 'true');
   document.body.classList.remove('kb-open');
   kbTarget = null;
+  if (isLaunchpadOpen()) layoutLaunchpad();
 }
 
 function kbInsert(text) {
@@ -3501,12 +3649,26 @@ function kbEnter() {
   try { el.setSelectionRange(el.value.length, el.value.length); } catch (_) { /* ignore */ }
 }
 
+softKb.addEventListener('click', (event) => {
+  const hideKey = event.target.closest('[data-k="hide"]');
+  if (!hideKey) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeSoftKeyboard();
+});
+softKb.addEventListener('pointerup', (event) => {
+  if (!event.target.closest('[data-k="hide"]')) return;
+  window.clearTimeout(kbHideTimer);
+  kbHideTimer = window.setTimeout(() => { if (softKb.classList.contains('is-open')) closeSoftKeyboard(); }, 100);
+});
 softKb.addEventListener('pointerdown', (event) => {
   event.preventDefault();
   const key = event.target.closest('[data-k]');
   if (!key) return;
   const k = key.dataset.k;
-  if (k === 'hide') { closeSoftKeyboard(); return; }
+  // Hide closes on click so the keyboard stays under the finger for the whole
+  // tap; closing on pointerdown let the tap fall through to the grid behind it.
+  if (k === 'hide') return;
   sfx.keyClick();
   if (k === 'shift') { kbShift = !kbShift; renderSoftKeyboard(); return; }
   if (k === 'mode') { kbMode = kbMode === 'abc' ? 'sym' : 'abc'; kbShift = false; renderSoftKeyboard(); return; }

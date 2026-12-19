@@ -6,6 +6,8 @@
 .os {
   --dock-h: calc(54 * var(--px));
   --brightness: var(--ui-brightness, 1);
+  /* App icon PNGs carry ~9% transparent padding; crop it so artwork fills its slot. */
+  --icon-crop: 1.17;
 }
 
 /* Soft screen dim from the Brightness control (never blocks input). */
@@ -68,7 +70,8 @@
   align-items: center;
   gap: calc(2 * var(--px));
   padding: calc(6 * var(--px)) calc(7 * var(--px));
-  border-radius: calc(9999 * var(--px));
+  border-radius: calc(26 * var(--px));
+  corner-shape: squircle;
   background: color-mix(in srgb, var(--md-sys-color-surface-container-high) 72%, transparent);
   backdrop-filter: blur(calc(22 * var(--px))) saturate(130%);
   -webkit-backdrop-filter: blur(calc(22 * var(--px))) saturate(130%);
@@ -113,9 +116,10 @@
   display: block;
   width: calc(42 * var(--px));
   height: calc(42 * var(--px));
-  border-radius: calc(12.5 * var(--px));
+  border-radius: 24%;
+  corner-shape: squircle;
   overflow: hidden;
-  background: var(--md-sys-color-surface-container-highest);
+  background: transparent;
 }
 .dock-app__icon img {
   width: 100%;
@@ -123,6 +127,8 @@
   object-fit: cover;
   display: block;
   pointer-events: none;
+  transform: scale(var(--icon-crop, 1.17));
+  transform-origin: 50% 50%;
 }
 .dock-sep {
   flex: none;
@@ -133,8 +139,8 @@
   background: color-mix(in srgb, var(--md-sys-color-outline-variant) 78%, transparent);
 }
 .dock-app--launchpad .dock-app__icon {
-  border-radius: calc(14 * var(--px));
-  background: var(--md-sys-color-primary-container);
+  border-radius: 24%;
+  background: transparent;
   box-shadow: 0 calc(5 * var(--px)) calc(14 * var(--px)) color-mix(in srgb, var(--md-sys-color-primary) 26%, transparent);
 }
 .dock-app--launchpad.is-active .dock-app__icon {
@@ -176,7 +182,8 @@
 .dock-drop {
   position: fixed;
   z-index: 112;
-  border-radius: calc(9999 * var(--px));
+  border-radius: calc(26 * var(--px));
+  corner-shape: squircle;
   pointer-events: none;
   opacity: 0;
   transform: scale(0.96);
@@ -226,12 +233,12 @@
 body.is-pinning { cursor: grabbing; user-select: none; -webkit-user-select: none; }
 
 /* --------------------------------------------------------------------------
-   Launchpad — flies out of the dock icon, search on top, Return bottom-right
+   Launchpad — apps fade and blur in together, search on top, Return bottom-right
    -------------------------------------------------------------------------- */
 .launchpad {
   z-index: 89;
   gap: calc(8 * var(--px));
-  padding: max(calc(16 * var(--px)), calc(env(safe-area-inset-top, 0) + calc(10 * var(--px)))) max(calc(26 * var(--px)), calc(env(safe-area-inset-right, 0) + calc(20 * var(--px)))) calc(82 * var(--px)) max(calc(26 * var(--px)), calc(env(safe-area-inset-left, 0) + calc(20 * var(--px))));
+  padding: max(calc(14 * var(--px)), calc(env(safe-area-inset-top, 0) + calc(8 * var(--px)))) max(calc(26 * var(--px)), calc(env(safe-area-inset-right, 0) + calc(20 * var(--px)))) calc(var(--lp-kb, 0px) + max(calc(12 * var(--px)), calc(env(safe-area-inset-bottom, 0) + calc(8 * var(--px))))) max(calc(26 * var(--px)), calc(env(safe-area-inset-left, 0) + calc(20 * var(--px))));
   transform-origin: 20% 100%;
   transition: opacity 0.26s var(--m3-ease-standard), transform 0.42s var(--m3-ease-emphasized-accelerate), visibility 0s linear 0.42s;
 }
@@ -246,11 +253,18 @@ body.is-pinning { cursor: grabbing; user-select: none; -webkit-user-select: none
   pointer-events: none;
 }
 .lp-head {
-  align-items: flex-end;
+  align-items: center;
+  gap: calc(14 * var(--px));
   padding: 0 calc(2 * var(--px));
 }
+.lp-head__titles {
+  flex: none;
+}
+.lp-head__right {
+  flex: none;
+}
 .lp-head__titles h2 {
-  font-size: calc(28 * var(--px));
+  font-size: calc(24 * var(--px));
   font-weight: 800;
   letter-spacing: -0.035em;
   line-height: 1;
@@ -268,12 +282,14 @@ body.is-pinning { cursor: grabbing; user-select: none; -webkit-user-select: none
   box-shadow: inset 0 0 0 calc(1 * var(--px)) color-mix(in srgb, var(--md-sys-color-outline-variant) 50%, transparent);
 }
 .lp-search {
-  flex: none;
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
   gap: calc(8 * var(--px));
-  width: min(calc(440 * var(--px)), 100%);
-  height: calc(42 * var(--px));
+  width: auto;
+  min-width: 0;
+  max-width: calc(460 * var(--px));
+  height: calc(40 * var(--px));
   margin: 0 auto;
   padding: 0 calc(14 * var(--px));
   border-radius: calc(9999 * var(--px));
@@ -281,10 +297,9 @@ body.is-pinning { cursor: grabbing; user-select: none; -webkit-user-select: none
   box-shadow: inset 0 0 0 calc(1 * var(--px)) color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent), 0 calc(8 * var(--px)) calc(22 * var(--px)) rgba(0, 0, 0, 0.16);
   backdrop-filter: blur(calc(18 * var(--px)));
   -webkit-backdrop-filter: blur(calc(18 * var(--px)));
-  transition: box-shadow 0.28s var(--m3-ease-standard), background-color 0.28s var(--m3-ease-standard), width 0.4s var(--m3-ease-emphasized-decelerate);
+  transition: box-shadow 0.28s var(--m3-ease-standard), background-color 0.28s var(--m3-ease-standard);
 }
 .lp-search:focus-within {
-  width: min(calc(560 * var(--px)), 100%);
   background: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 92%, transparent);
   box-shadow: inset 0 0 0 calc(2 * var(--px)) var(--md-sys-color-primary), 0 calc(10 * var(--px)) calc(28 * var(--px)) rgba(0, 0, 0, 0.2);
 }
@@ -315,36 +330,51 @@ body.is-pinning { cursor: grabbing; user-select: none; -webkit-user-select: none
   color: var(--md-sys-color-on-surface);
 }
 .lp-search__clear[hidden] { display: none; }
-/* Full-screen Launchpad: large Material You app grid that fills the screen. */
+/* Full-screen Launchpad: the grid script sizes columns, rows and icons to fit
+   the screen with no scrolling. Return stays pinned to the bottom-right cell. */
 .lp-grid {
-  grid-template-columns: repeat(auto-fill, minmax(calc(118 * var(--px)), 1fr));
-  gap: calc(14 * var(--px)) calc(8 * var(--px));
-  padding: calc(6 * var(--px)) calc(4 * var(--px)) calc(12 * var(--px));
+  padding: 0;
   will-change: transform, opacity;
 }
-.lp-app {
-  gap: calc(7 * var(--px));
-  padding: calc(10 * var(--px)) calc(6 * var(--px)) calc(12 * var(--px));
-  border-radius: calc(26 * var(--px));
-  transition: transform 0.3s var(--m3-ease-emphasized-decelerate);
+/* Last-resort fallback when the window is too small to fit every app at once. */
+.lp-grid.is-overflow {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  grid-template-columns: repeat(auto-fill, minmax(max(56px, calc(64 * var(--px))), 1fr));
+  grid-template-rows: none;
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: calc(12 * var(--px)) calc(8 * var(--px));
+  padding: calc(4 * var(--px)) calc(2 * var(--px));
 }
-.lp-app:active { transform: scale(0.93); }
+.lp-grid.is-overflow .lp-app { min-height: calc(84 * var(--px)); }
+.lp-grid.is-overflow .lp-app__icon { --lp-icon: max(56px, calc(72 * var(--px))); }
+.lp-app {
+  gap: max(3px, calc(4 * var(--px)));
+  padding: 0;
+  border-radius: 0;
+  transition: transform 0.3s var(--m3-ease-emphasized-decelerate), opacity 0.24s var(--m3-ease-standard);
+}
+.lp-app:active { transform: scale(0.9); }
 .lp-app__icon {
-  width: calc(84 * var(--px));
-  height: calc(84 * var(--px));
-  border-radius: calc(22 * var(--px));
+  border-radius: 24%;
+  corner-shape: squircle;
   overflow: hidden;
   position: relative;
+  background: transparent;
+  box-shadow: 0 calc(7 * var(--px)) calc(18 * var(--px)) rgba(0, 0, 0, 0.32);
+}
+.lp-app:hover .lp-app__icon {
+  box-shadow: 0 calc(7 * var(--px)) calc(18 * var(--px)) rgba(0, 0, 0, 0.32) !important;
 }
 .lp-app__label {
-  font-size: calc(12 * var(--px));
   font-weight: 600;
   letter-spacing: -0.005em;
 }
-@media (min-width: 900px), (min-height: 620px) {
-  .lp-grid { grid-template-columns: repeat(auto-fill, minmax(calc(132 * var(--px)), 1fr)); gap: calc(18 * var(--px)) calc(10 * var(--px)); }
-  .lp-app__icon { width: calc(96 * var(--px)); height: calc(96 * var(--px)); border-radius: calc(25 * var(--px)); }
-  .lp-app__label { font-size: calc(13 * var(--px)); }
+@media (max-width: 660px) {
+  .lp-head__right { display: none; }
+  .lp-head__titles h2 { font-size: calc(20 * var(--px)); }
 }
 .fm-round, .fm-pill, .app-btn, .app-iconbtn, .cc-tile, .cc-shortcut, .cc-round-btn, .se-tab, .se-cat, .dock-app, .kb-key {
   will-change: transform;
@@ -385,16 +415,15 @@ body.is-pinning { cursor: grabbing; user-select: none; -webkit-user-select: none
 .face--home[data-variant="minimal"] { background: #0b0e13; }
 .face--home[data-variant="minimal"] .sf-home__panel { background: transparent; box-shadow: none; backdrop-filter: none; }
 .face--home[data-variant="minimal"] .sf-home-tile small, .face--home[data-variant="minimal"] .sf-home-pill { display: none; }
-.lp-app__label { font-size: calc(11 * var(--px)); font-weight: 600; }
 .lp-app__pin {
   position: absolute;
-  top: calc(6 * var(--px));
-  right: calc(12 * var(--px));
-  width: calc(8 * var(--px));
-  height: calc(8 * var(--px));
+  top: 3%;
+  right: 3%;
+  width: max(7px, calc(8 * var(--px)));
+  height: max(7px, calc(8 * var(--px)));
   border-radius: 50%;
   background: var(--md-sys-color-primary);
-  box-shadow: 0 0 0 calc(2 * var(--px)) color-mix(in srgb, var(--md-sys-color-surface) 86%, transparent);
+  box-shadow: 0 0 0 max(1.5px, calc(2 * var(--px))) rgba(255, 255, 255, 0.9), 0 calc(1 * var(--px)) calc(4 * var(--px)) rgba(0, 0, 0, 0.4);
 }
 .lp-empty {
   flex: none;
