@@ -142,7 +142,7 @@ export class SoundFX {
   /** Play the alert sound for a notification category. Respects Do Not Disturb. */
   playAlert(kind = 'alert') {
     const { ui, sounds } = this._cfg();
-    if (ui.dnd) return;
+    if (ui.dnd || ui.mute) return;
     const key = ALERT_KINDS.includes(kind) ? kind : 'alert';
     const name = pickAlertName(sounds[key]);
     this._playFile('Notifications', name, Math.max(0.15, clamp01(ui.volume)));
@@ -172,25 +172,61 @@ export class SoundFX {
     this._playFile('Ringtones', name, clamp01(ui.alarmVolume), { loop: true });
   }
 
-  /** Soft keyboard key click (synthesized — no files needed). */
-  keyClick(force = false) {
+  /**
+   * Keyboard tap sound: a short filtered tap (noise burst) plus a tiny
+   * low "thock" body. Each key category has its own timbre. No pitch sweeps.
+   * kind: letter | space | mod | back | enter
+   */
+  keyClick(force = false, kind = 'letter') {
     const { ui, sounds } = this._cfg();
-    if ((!sounds.keyboard && !force) || (ui.dnd && !force)) return;
+    if ((!sounds.keyboard && !force) || ((ui.dnd || ui.mute) && !force)) return;
     const ac = this._ctx();
     if (!ac) return;
     try { if (ac.state === 'suspended') ac.resume(); } catch (_) { /* ignore */ }
-    const vol = Math.max(0.01, clamp01(ui.volume)) * 0.09;
+    const vol = Math.max(0.01, clamp01(ui.volume)) * (force ? 1.25 : 0.95);
+    const PRESETS = {
+      letter: { tone: 196, toneVol: 0.5, toneDur: 0.04, noise: 0.03, nFreq: 1900, nQ: 1.1, nVol: 0.5 },
+      space: { tone: 128, toneVol: 0.72, toneDur: 0.07, noise: 0.05, nFreq: 1050, nQ: 0.8, nVol: 0.4 },
+      mod: { tone: 300, toneVol: 0.36, toneDur: 0.03, noise: 0.02, nFreq: 2900, nQ: 1.5, nVol: 0.42 },
+      back: { tone: 160, toneVol: 0.6, toneDur: 0.036, noise: 0.028, nFreq: 1450, nQ: 0.9, nVol: 0.58 },
+      enter: { tone: 252, toneVol: 0.62, toneDur: 0.055, noise: 0.032, nFreq: 2200, nQ: 1.1, nVol: 0.4 },
+    };
+    const p = PRESETS[kind] || PRESETS.letter;
     const t = ac.currentTime;
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(1250 + Math.random() * 180, t);
-    osc.frequency.exponentialRampToValueAtTime(520, t + 0.035);
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(vol, t + 0.004);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
-    osc.connect(gain).connect(ac.destination);
-    osc.start(t);
-    osc.stop(t + 0.07);
+    const jitter = 0.94 + Math.random() * 0.12;
+    try {
+      if (!this._noiseBuf) {
+        const len = Math.floor(ac.sampleRate * 0.12);
+        const buf = ac.createBuffer(1, len, ac.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        this._noiseBuf = buf;
+      }
+      // Tap: band-passed noise burst, like a tablet tap.
+      const src = ac.createBufferSource();
+      src.buffer = this._noiseBuf;
+      const filt = ac.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.value = p.nFreq * jitter;
+      filt.Q.value = p.nQ;
+      const ng = ac.createGain();
+      ng.gain.setValueAtTime(0, t);
+      ng.gain.linearRampToValueAtTime(vol * p.nVol * 0.62, t + 0.003);
+      ng.gain.exponentialRampToValueAtTime(0.0001, t + p.noise);
+      src.connect(filt).connect(ng).connect(ac.destination);
+      src.start(t);
+      src.stop(t + p.noise + 0.02);
+      // Body: a very short low thock.
+      const osc = ac.createOscillator();
+      const og = ac.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(p.tone * jitter, t);
+      og.gain.setValueAtTime(0, t);
+      og.gain.linearRampToValueAtTime(vol * p.toneVol * 0.5, t + 0.004);
+      og.gain.exponentialRampToValueAtTime(0.0001, t + p.toneDur);
+      osc.connect(og).connect(ac.destination);
+      osc.start(t);
+      osc.stop(t + p.toneDur + 0.02);
+    } catch (_) { /* ignore */ }
   }
 }

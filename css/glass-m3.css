@@ -202,7 +202,7 @@
   position: fixed;
   top: max(calc(12 * var(--px)), calc(env(safe-area-inset-top, 0) + calc(8 * var(--px))));
   left: max(calc(16 * var(--px)), calc(env(safe-area-inset-left, 0) + calc(10 * var(--px))));
-  z-index: 80;
+  z-index: 99; /* above apps, manager, music, and Control Center; hidden in Launchpad + Frame */
   display: block;
   width: calc(44 * var(--px));
   height: calc(44 * var(--px));
@@ -291,6 +291,27 @@
 .island-view--music { padding: 0 calc(12 * var(--px)); cursor: pointer; }
 .island-view--lockonly { width: calc(44 * var(--px)); height: calc(44 * var(--px)); padding: 0; gap: 0; justify-content: center; }
 .island-view--prompt, .island-view--unlock { padding: 0 calc(8 * var(--px)); }
+
+/* Status chips: always the first (far-left) view on the island. */
+.island-view--status { padding: 0 calc(7 * var(--px)); gap: calc(5 * var(--px)); cursor: default; }
+.island-stat {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: calc(28 * var(--px));
+  height: calc(28 * var(--px));
+  border-radius: 50%;
+  color: #fff;
+  animation: islandViewIn 0.36s var(--m3-ease-emphasized-decelerate) both;
+}
+.island-stat svg { width: calc(15 * var(--px)); height: calc(15 * var(--px)); }
+.island-stat--mute { background: #ff453a; color: #fff; }
+.island-stat--dnd { background: #8b5cf6; color: #fff; }
+.island-stat--night { background: #ff9f0a; color: #231500; }
+/* Idle fallback: a compact clock pill so the island is always present. */
+.island-view--idle { padding: 0 calc(14 * var(--px)) 0 calc(12 * var(--px)); gap: calc(7 * var(--px)); cursor: default; font-size: calc(13 * var(--px)); font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
+.island-idle__dot { flex: none; width: calc(7 * var(--px)); height: calc(7 * var(--px)); border-radius: 50%; background: #4ade80; box-shadow: 0 0 calc(6 * var(--px)) rgba(74, 222, 128, 0.75); animation: islandIdlePulse 2.4s ease-in-out infinite; }
+@keyframes islandIdlePulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 /* A matching spacer keeps the locked view symmetrical (badge left, spacer right). */
 .island-view--locked::after { content: ""; width: calc(28 * var(--px)); height: calc(28 * var(--px)); flex: none; }
 
@@ -1102,9 +1123,6 @@
   background: rgba(255, 255, 255, 0.72);
   transition: transform 0.3s var(--m3-ease-emphasized-decelerate), background-color 0.2s var(--m3-ease-standard);
 }
-
-.music-handle:hover span { transform: scaleX(1.08); background: #fff; }
-
 /* --------------------------------------------------------------------------
    Picture Frame mode
    -------------------------------------------------------------------------- */
@@ -1337,7 +1355,7 @@
 /* --------------------------------------------------------------------------
    Noscript
    -------------------------------------------------------------------------- */
-.noscript-note {.noscript-note {
+.noscript-note {
   position: fixed;
   inset: 0;
   z-index: 200;

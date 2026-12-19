@@ -30,18 +30,18 @@
   align-items: center;
   justify-content: space-between;
   gap: calc(10 * var(--px));
-  padding: max(calc(10 * var(--px)), calc(env(safe-area-inset-top, 0px) + calc(6 * var(--px)))) max(calc(18 * var(--px)), calc(env(safe-area-inset-right, 0px) + calc(14 * var(--px)))) calc(6 * var(--px)) max(calc(18 * var(--px)), calc(env(safe-area-inset-left, 0px) + calc(14 * var(--px))));
+  padding: max(calc(10 * var(--px)), calc(env(safe-area-inset-top, 0px) + calc(6 * var(--px)))) max(calc(18 * var(--px)), calc(env(safe-area-inset-right, 0px) + calc(14 * var(--px)))) calc(6 * var(--px)) calc(var(--island-space, 0px) + max(calc(18 * var(--px)), calc(env(safe-area-inset-left, 0px) + calc(14 * var(--px)))));
+  transition: padding-left 0.34s var(--m3-ease-emphasized-decelerate);
 }
 
 .nf-top__id { display: flex; align-items: center; gap: calc(9 * var(--px)); min-width: 0; }
 
 .nf-top__icon {
-  width: calc(38 * var(--px));
-  height: calc(38 * var(--px));
-  border-radius: calc(12 * var(--px));
+  width: calc(40 * var(--px));
+  height: calc(40 * var(--px));
   flex: none;
-  object-fit: cover;
-  box-shadow: 0 calc(5 * var(--px)) calc(14 * var(--px)) rgba(0, 0, 0, 0.3);
+  object-fit: contain;
+  filter: drop-shadow(0 calc(3 * var(--px)) calc(5 * var(--px)) rgba(0, 0, 0, 0.34));
 }
 
 .nf-top__titles { min-width: 0; }

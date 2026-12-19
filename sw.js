@@ -1,6 +1,6 @@
 /* HorizonOS V1 — offline cache-first Service Worker */
-const CACHE_NAME = 'horizon-os-shell-v8';
-const DATA_CACHE = 'horizon-os-data-v8';
+const CACHE_NAME = 'horizon-os-shell-v12';
+const DATA_CACHE = 'horizon-os-data-v10';
 
 const APP_SHELL = [
   './',
@@ -24,6 +24,7 @@ const APP_SHELL = [
   './js/faces.js',
   './js/sensors.js',
   './js/sound-fx.js',
+  './js/dictionary.js',
   './js/app.js',
   './apps/shared.js',
   './apps/registry.js',

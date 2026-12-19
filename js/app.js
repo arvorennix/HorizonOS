@@ -35,6 +35,7 @@ import {
   SoundFX, DEFAULT_SOUNDS, ALERT_SOUNDS, RINGTONE_SOUNDS, ALERT_KINDS, RING_KINDS,
   pickAlertName, pickRingtoneName,
 } from './sound-fx.js';
+import { barSuggestions, commitToken, isWord } from './dictionary.js';
 
 const STORAGE_KEY = 'horizonos-v2-state';
 const CHROME_IDLE_MS = 5000;
@@ -48,7 +49,7 @@ const HOLD_TO_REORDER_MS = 460;
 const DEFAULT_DOCK = ['settings', 'photos', 'clock', 'weather'];
 const DEFAULT_UI = {
   motion: 1, glass: 0.65, scale: 1, brightness: 0.95, volume: 0.6, alarmVolume: 0.7,
-  wifi: true, wifiName: 'Horizon Home', dnd: false, fullscreen: true, nightMode: false,
+  wifi: true, wifiName: 'Horizon Home', dnd: false, mute: false, autoBrightness: true, fullscreen: true, nightMode: false,
   owner: 'Player One', deviceName: 'HorizonOS Display',
 };
 const FACE_TYPE_IDS = ['home', 'photo', 'weather', 'news'];
@@ -130,6 +131,8 @@ const islandLive = document.getElementById('island-live');
 const islandLiveBadge = document.getElementById('island-live-badge');
 const islandLiveTitle = document.getElementById('island-live-title');
 const islandLiveSub = document.getElementById('island-live-sub');
+const islandIdle = document.getElementById('island-idle');
+const islandIdleTime = document.getElementById('island-idle-time');
 const islandAsk = document.getElementById('island-ask');
 const islandLocked = document.getElementById('island-locked');
 const islandUnlockView = document.getElementById('island-unlock');
@@ -141,6 +144,8 @@ const islandLockedLabel = document.getElementById('island-locked-label');
 const islandUnlockLabel = document.getElementById('island-unlock-label');
 const islandUnlockBtn = document.getElementById('island-unlock-btn');
 const islandViews = {
+  status: null,
+  idle: islandIdle,
   music: islandMusicBtn,
   live: islandLive,
   prompt: islandAsk,
@@ -148,6 +153,8 @@ const islandViews = {
   unlock: islandUnlockView,
   lockonly: islandLockonly,
 };
+const islandStatus = document.getElementById('island-status');
+islandViews.status = islandStatus;
 
 const managerEl = document.getElementById('face-manager');
 const fmName = document.getElementById('fm-name');
@@ -229,6 +236,13 @@ const timerFinalCount = document.getElementById('timer-final-count');
 const timerFinalArc = document.getElementById('timer-final-arc');
 const timerFinalNote = document.getElementById('timer-final-note');
 const timerFinalStop = document.getElementById('timer-final-stop');
+const alarmRingEl = document.getElementById('alarm-ring');
+const alarmScrim = document.getElementById('alarm-scrim');
+const alarmRingBell = document.getElementById('alarm-ring-bell');
+const alarmRingTime = document.getElementById('alarm-ring-time');
+const alarmRingLabel = document.getElementById('alarm-ring-label');
+const alarmSnoozeBtn = document.getElementById('alarm-snooze');
+const alarmStopBtn = document.getElementById('alarm-stop');
 
 /* ==========================================================================
    State persistence
@@ -322,6 +336,8 @@ function sanitizeUi(raw) {
     wifi: r.wifi !== false,
     wifiName: typeof r.wifiName === 'string' && r.wifiName ? r.wifiName.slice(0, 40) : DEFAULT_UI.wifiName,
     dnd: !!r.dnd,
+    mute: !!r.mute,
+    autoBrightness: r.autoBrightness !== false,
     fullscreen: r.fullscreen !== false,
     nightMode: !!r.nightMode,
     owner: typeof r.owner === 'string' && r.owner.trim() ? r.owner.trim().slice(0, 30) : DEFAULT_UI.owner,
@@ -371,6 +387,7 @@ function loadState() {
           id: String(a.id || `alarm-restored-${i}`), time: String(a.time), label: String(a.label || 'Alarm').slice(0, 40),
           days: Array.isArray(a.days) ? a.days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) : [], enabled: a.enabled !== false,
           createdAt: Number(a.createdAt) || 0, snoozeUntil: Number(a.snoozeUntil) || 0,
+          lastFired: typeof a.lastFired === 'string' ? a.lastFired.slice(0, 80) : '',
         }))
       : [];
     const tm = loaded.timer && typeof loaded.timer === 'object' ? loaded.timer : {};
@@ -473,17 +490,37 @@ function applyUiPrefs() {
   updateUiScale();
   rootEl.style.setProperty('--glass-strength', String(ui.glass));
   rootEl.style.setProperty('--motion', String(ui.motion));
-  rootEl.style.setProperty('--ui-brightness', String(ui.brightness));
-  rootEl.style.setProperty('--ui-dim', String(Math.max(0, (1 - ui.brightness) * 0.72)));
+  applyBrightnessVars();
   app.dataset.dnd = ui.dnd ? 'true' : 'false';
+  app.dataset.mute = ui.mute ? 'true' : 'false';
   if (sound) sound.volume = Math.max(0.05, ui.volume);
+}
+
+/* Auto brightness: the camera light sensor drives a gentle multiplier on top of
+   the Brightness setting. A dark room lowers the screen, a bright room keeps it at 100%. */
+let ambientFactor = 1;
+function applyBrightnessVars() {
+  const base = state.ui.brightness;
+  const factor = state.ui.autoBrightness ? ambientFactor : 1;
+  const eff = Math.min(1, Math.max(0.22, base * factor));
+  rootEl.style.setProperty('--ui-brightness', eff.toFixed(3));
+  rootEl.style.setProperty('--ui-dim', Math.max(0, (1 - eff) * 0.72).toFixed(3));
+}
+function handleAmbientLight(info) {
+  const luma = Number(info && info.luma);
+  if (!Number.isFinite(luma)) return;
+  const t = clamp01((luma - 18) / 170);
+  const smooth = t * t * (3 - 2 * t);
+  const target = 0.6 + 0.4 * smooth;
+  ambientFactor += (target - ambientFactor) * 0.3;
+  if (state.ui.autoBrightness) applyBrightnessVars();
 }
 
 function setUiPref(key, value) {
   const ui = state.ui;
   if (key === 'owner' || key === 'deviceName' || key === 'wifiName') {
     ui[key] = String(value || '').trim().slice(0, 40) || DEFAULT_UI[key];
-  } else if (key === 'wifi' || key === 'dnd' || key === 'fullscreen' || key === 'nightMode') {
+  } else if (key === 'wifi' || key === 'dnd' || key === 'mute' || key === 'fullscreen' || key === 'nightMode' || key === 'autoBrightness') {
     ui[key] = !!value;
   } else if (['motion', 'glass', 'scale', 'brightness', 'volume', 'alarmVolume'].includes(key)) {
     const v = Number(value);
@@ -493,13 +530,45 @@ function setUiPref(key, value) {
     if (key === 'motion') ui.motion = Math.min(1.6, Math.max(0.4, ui.motion));
   }
   persist();
+  if (key === 'autoBrightness') {
+    if (!ui.autoBrightness) ambientFactor = 1;
+    if (night) {
+      night.setLightSensing(!!ui.autoBrightness);
+      if (ui.autoBrightness && night.cameraState === 'idle' && !night.wasCameraDenied()) night.enableCamera().catch(() => {});
+    }
+  }
   applyUiPrefs();
   if (key === 'fullscreen') {
     if (ui.fullscreen) requestAppFullscreen();
     else exitAppFullscreen();
   }
   if (key === 'nightMode') refreshTheme();
-  if (key === 'scale' || key === 'glass' || key === 'motion') renderIsland();
+  if (key === 'scale' || key === 'glass' || key === 'motion' || key === 'mute' || key === 'dnd' || key === 'nightMode') renderIsland();
+  if (['brightness', 'volume', 'alarmVolume', 'glass', 'motion', 'scale'].includes(key)) syncUiControls(key);
+}
+
+/** Keep every slider and readout in sync with the current UI settings. */
+function syncUiControls(skipKey = '') {
+  const values = { brightness: state.ui.brightness, volume: state.ui.volume, alarmVolume: state.ui.alarmVolume, glass: state.ui.glass, motion: state.ui.motion, scale: state.ui.scale };
+  document.querySelectorAll('.m3s[data-key]').forEach((el) => {
+    const key = el.dataset.key;
+    if (!(key in values) || key === skipKey) return;
+    if (el.classList.contains('is-dragging')) return;
+    const v = values[key];
+    const min = Number(el.dataset.min);
+    const max = Number(el.dataset.max);
+    const step = Number(el.dataset.step);
+    const snapped = step > 0 ? min + Math.round((v - min) / step) * step : v;
+    const clamped = Math.min(max, Math.max(min, snapped));
+    const ratio = (clamped - min) / Math.max(0.0001, max - min);
+    el.dataset.value = String(clamped);
+    el.style.setProperty('--v', ratio.toFixed(4));
+    el.setAttribute('aria-valuenow', String(clamped));
+    const scope = el.closest('.cust-subcard, .cc-slider-row') || el.parentElement;
+    if (scope) scope.querySelectorAll(`[data-m3s-out="${key}"]`).forEach((out) => {
+      out.textContent = el.dataset.format === 'speed' ? `${clamped.toFixed(2)}×` : `${Math.round(clamped * 100)}%`;
+    });
+  });
 }
 
 /* ==========================================================================
@@ -847,7 +916,6 @@ function hideChrome() {
 }
 
 function islandMusicVisible() {
-  if (overlayOpen()) return false;
   const st = sound.getState();
   return st.playing || st.position > 0.4;
 }
@@ -857,6 +925,13 @@ function nextAlarmInfo() {
   let best = null;
   for (const a of state.alarms || []) {
     if (!a.enabled) continue;
+    const recent = Number(a.createdAt) || 0;
+    // A snoozed alarm counts from its snooze time.
+    if (Number(a.snoozeUntil) > now.getTime()) {
+      const when = new Date(Number(a.snoozeUntil));
+      if (!best || when.getTime() < best.when.getTime() || (when.getTime() === best.when.getTime() && recent > best.recent)) best = { alarm: a, when, recent };
+      continue;
+    }
     const [h, m] = a.time.split(':').map(Number);
     for (let add = 0; add <= 7; add++) {
       const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + add, h, m, 0, 0);
@@ -929,15 +1004,37 @@ function getLiveActivity() {
   return null;
 }
 
-/** The island holds every live part at once: music, live activity, and stack controls. */
+/** Status chips shown first (far left) on the island: mute, DND, night. */
+function islandStatusList() {
+  const list = [];
+  if (state.ui.mute) list.push({ id: 'mute', label: 'Microphone muted' });
+  if (state.ui.dnd) list.push({ id: 'dnd', label: 'Do Not Disturb' });
+  if ((night && night.active) || state.ui.nightMode) list.push({ id: 'night', label: 'Night mode' });
+  return list;
+}
+
+function launchpadShowing() {
+  return isLaunchpadOpen() || app.dataset.launchpad === 'closing';
+}
+
+/** The island shows everywhere except the Launchpad, Picture Frame, ringing alarm, and timer final countdown. */
 function activeIslandViews() {
-  if (overlayOpen() || timerFinal.active) return [];
+  if (timerFinal.active || alarmState.active) return [];
+  if (launchpadShowing() || frameOpen()) return [];
   if (night && night.active && !night.awake) return [];
   const parts = [];
+  if (islandStatusList().length) parts.push('status');
   if (islandMusicVisible()) parts.push('music');
   if (getLiveActivity()) parts.push('live');
-  if (islandLogical !== 'hidden') parts.push(islandLogical);
+  // Stack-lock prompt views belong to the face layer only, not to apps or overlays.
+  if (islandLogical !== 'hidden' && !overlayOpen()) parts.push(islandLogical);
+  // Fallback clock pill so the island is present everywhere else.
+  if (!parts.length) parts.push('idle');
   return parts;
+}
+
+function islandClockLabel(now = new Date()) {
+  return `${now.getHours() % 12 || 12}:${pad2(now.getMinutes())} ${now.getHours() >= 12 ? 'PM' : 'AM'}`;
 }
 
 function renderIsland() {
@@ -960,7 +1057,10 @@ function renderIsland() {
     }
   }
 
+  if (parts.includes('idle') && islandIdleTime.textContent !== islandClockLabel()) islandIdleTime.textContent = islandClockLabel();
+
   Object.entries(islandViews).forEach(([name, el]) => {
+    if (!el) return;
     const on = parts.includes(name);
     el.classList.toggle('is-current', on);
     el.setAttribute('aria-hidden', on ? 'false' : 'true');
@@ -973,6 +1073,7 @@ function renderIsland() {
   const musicOn = parts.includes('music');
   const st = sound.getState();
   islandEl.classList.toggle('is-music-playing', !!(musicOn && st.playing && !st.muted));
+  syncVizLoop();
   islandEl.classList.toggle('is-composite', parts.length > 1);
   if (st.track && Array.isArray(st.track.bars)) {
     const bars = islandBars.querySelectorAll('i');
@@ -994,32 +1095,44 @@ function renderIsland() {
     islandFaceGlyph.innerHTML = icon(meta.icon, 15, 2);
   }
 
+  // Status chips always sit first (far left): mute, DND, night.
+  const statuses = parts.includes('status') ? islandStatusList() : [];
+  const statusKey = statuses.map((s) => s.id).join(',');
+  if (islandStatus.dataset.key !== statusKey) {
+    islandStatus.dataset.key = statusKey;
+    islandStatus.innerHTML = statuses.map((s) => `<span class="island-stat island-stat--${s.id}" role="img" aria-label="${s.label}" title="${s.label}">${icon(s.id === 'mute' ? 'micOff' : 'moon', 15, 2.1)}</span>`).join('');
+  }
+
   islandEl.style.setProperty('--island-gap', `${Math.round(16 * uiScale)}px`);
   parts.forEach((p, i) => { if (i > 0) islandViews[p].classList.add('is-divided'); });
 
+  // The pill is always 44 × uiScale tall, so it never gets thin mid-morph.
+  const unit = Math.max(1, Math.round(44 * uiScale));
   const measure = () => Math.max(1, Math.round(islandInner.scrollWidth || islandInner.getBoundingClientRect().width));
-  const measureH = () => Math.max(1, Math.round(islandInner.offsetHeight || islandInner.getBoundingClientRect().height || 44 * uiScale));
   window.cancelAnimationFrame(islandFrame);
   if (visible) {
+    const w = measure();
+    rootEl.style.setProperty('--island-space', `${Math.round(Math.max(w, unit) + 14 * uiScale)}px`);
+    rootEl.style.setProperty('--island-top', `${Math.round(52 * uiScale)}px`);
     if (!wasVisible) {
-      const circle = Math.round(44 * uiScale);
-      setIslandBox(circle, circle);
+      setIslandBox(unit, unit);
       islandEl.classList.add('is-visible');
       islandFrame = window.requestAnimationFrame(() => {
         islandFrame = window.requestAnimationFrame(() => {
           if (activeIslandViews().join('+') !== view) return;
-          setIslandBox(measure(), measureH());
+          setIslandBox(measure(), unit);
         });
       });
     } else {
-      setIslandBox(measure(), measureH());
+      setIslandBox(w, unit);
     }
   } else {
-    const circle = Math.round(44 * uiScale);
+    rootEl.style.setProperty('--island-space', '0px');
+    rootEl.style.setProperty('--island-top', '0px');
     const fromPill = !!prevView && prevView !== 'hidden';
     islandEl.classList.toggle('is-hiding-from-pill', fromPill);
     islandEl.classList.remove('is-visible');
-    setIslandBox(circle, circle);
+    setIslandBox(unit, unit);
   }
 }
 
@@ -1083,7 +1196,7 @@ function finishTimer(t) {
   t.done = true;
   syncPrimaryTimer();
   persist();
-  if (isControlOpen()) renderControlCenter();
+  if (isControlOpen()) syncControlCenter();
   pushNotification('clock', 'Timer', `${t.label || 'Timer'} finished`, { silent: true });
   timerFinal.active = true;
   timerFinal.ringing = true;
@@ -1134,6 +1247,103 @@ function tickTimers() {
 
 timerFinalStop.addEventListener('click', (event) => { event.stopPropagation(); stopTimerFinal(); });
 timerScrim.addEventListener('click', () => { if (timerFinal.active) stopTimerFinal(); });
+
+/* ==========================================================================
+   Global alarm engine: alarms fire on time from anywhere in the OS, with no
+   countdown and no need to open the Clock app. Opening Clock never stops it.
+   ========================================================================== */
+const ALARM_SNOOZE_MS = 5 * 60 * 1000;
+const alarmState = { active: false, id: null, label: '', time: '' };
+
+function formatAlarmClock(hhmm) {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(hhmm || ''));
+  if (!m) return String(hhmm || '');
+  const h = Number(m[1]);
+  return `${h % 12 || 12}:${m[2]} ${h >= 12 ? 'PM' : 'AM'}`;
+}
+
+function showAlarmRing() {
+  alarmRingTime.textContent = formatAlarmClock(alarmState.time);
+  alarmRingLabel.textContent = alarmState.label || 'Alarm';
+  app.dataset.alarm = 'true';
+  alarmRingEl.classList.add('is-ringing');
+  alarmRingEl.setAttribute('aria-hidden', 'false');
+  alarmScrim.setAttribute('aria-hidden', 'false');
+  window.clearTimeout(chromeTimer);
+  chromeTimer = 0;
+  dockEl.classList.remove('is-visible');
+  if (!isLaunchpadOpen()) appDock.classList.remove('is-visible');
+}
+
+function hideAlarmRing() {
+  app.dataset.alarm = 'false';
+  alarmRingEl.classList.remove('is-ringing');
+  alarmRingEl.setAttribute('aria-hidden', 'true');
+  alarmScrim.setAttribute('aria-hidden', 'true');
+}
+
+function fireAlarm(alarm) {
+  if (!alarm || alarmState.active || timerFinal.ringing) return;
+  alarmState.active = true;
+  alarmState.id = alarm.id;
+  alarmState.label = alarm.label || 'Alarm';
+  alarmState.time = alarm.time;
+  const now = new Date();
+  alarm.lastFired = `${now.toDateString()} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+  alarm.snoozeUntil = 0;
+  // A one-time alarm turns itself off after it rings; repeating alarms stay on.
+  const oneShot = !Array.isArray(alarm.days) || alarm.days.length === 0;
+  if (oneShot) alarm.enabled = false;
+  persist();
+  sfx.startRing('alarm');
+  pushNotification('clock', 'Alarm', `${alarm.label || 'Alarm'} · ${formatAlarmClock(alarm.time)}`, { silent: true });
+  showAlarmRing();
+  renderIsland();
+  if (activeApp === 'clock') appController?.refresh?.();
+}
+
+function stopAlarmRing() {
+  if (!alarmState.active) return;
+  sfx.stopRing();
+  alarmState.active = false;
+  alarmState.id = null;
+  hideAlarmRing();
+  renderIsland();
+  if (activeApp === 'clock') appController?.refresh?.();
+}
+
+function snoozeAlarmRing() {
+  if (!alarmState.active) return;
+  const alarm = (state.alarms || []).find((a) => a.id === alarmState.id);
+  if (alarm) {
+    alarm.enabled = true;
+    alarm.snoozeUntil = Date.now() + ALARM_SNOOZE_MS;
+  }
+  persist();
+  stopAlarmRing();
+}
+
+function checkAlarmDue() {
+  if (alarmState.active || timerFinal.ringing) return;
+  const now = new Date();
+  const nowMs = now.getTime();
+  const hhmm = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+  const stamp = `${now.toDateString()} ${hhmm}`;
+  for (const a of state.alarms || []) {
+    if (!a || !a.enabled) continue;
+    if (Number(a.snoozeUntil) > 0 && nowMs >= Number(a.snoozeUntil)) { fireAlarm(a); return; }
+    if (a.time !== hhmm) continue;
+    if (Array.isArray(a.days) && a.days.length && !a.days.includes(now.getDay())) continue;
+    if (a.lastFired === stamp) continue;
+    fireAlarm(a);
+    return;
+  }
+}
+
+if (alarmRingBell) alarmRingBell.innerHTML = icon('bell', 36, 1.9);
+alarmStopBtn.addEventListener('click', (event) => { event.stopPropagation(); stopAlarmRing(); });
+alarmSnoozeBtn.addEventListener('click', (event) => { event.stopPropagation(); snoozeAlarmRing(); });
+alarmScrim.addEventListener('click', (event) => { event.stopPropagation(); });
 
 function showIslandPrompt() {
   window.clearTimeout(islandTimer);
@@ -1246,10 +1456,14 @@ function resumeAfterOverlay() {
   renderIsland();
 }
 
+let lastAppActivityAt = 0;
+const APP_IDLE_CLOSE_MS = 30000;
+
 function handleUserActivity(source) {
+  lastAppActivityAt = performance.now();
   if (state.ui.fullscreen) requestAppFullscreen();
   if (night && night.active) night.wake(source === 'key' ? 'key' : 'touch');
-  if (!cameraAutoTried && night && night.cameraState === 'idle' && state.night.mode === 'auto' && source === 'pointer' && !night.wasCameraDenied()) {
+  if (!cameraAutoTried && night && night.cameraState === 'idle' && (state.night.mode === 'auto' || state.ui.autoBrightness) && source === 'pointer' && !night.wasCameraDenied()) {
     cameraAutoTried = true;
     night.enableCamera().then(() => {
       if (activeApp === 'customizer') appController?.refresh?.();
@@ -1446,7 +1660,7 @@ function buildMusicStatic() {
 sound.subscribe((st) => {
   renderIsland();
   if (musicOpen()) renderMusic(st);
-  if (isControlOpen()) renderControlCenter();
+  if (isControlOpen()) syncControlCenter();
   if (activeApp === 'music') appController?.refresh?.();
 });
 sound.onTick = (st) => { if (musicOpen()) renderMusicProgress(st); };
@@ -2059,6 +2273,33 @@ let lpSwipe = null;
 let dockDragAt = -1e9;
 let pinDrag = null;
 let lpCloseAnim = 0;
+let lpEnterTimer = 0;
+let lpResizeTimer = 0;
+
+function prefersReducedMotion() {
+  return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+function launchpadButtonHTML() {
+  return `<button class="dock-app dock-app--launchpad ripple-host" type="button" data-dock-launchpad aria-label="Open Launchpad" aria-pressed="false"><span class="dock-app__icon"><img src="apps/icons/launchpad.png" alt="" draggable="false"></span></button>`;
+}
+
+// The launchpad button shows its temporary background only while the launchpad is open.
+function syncDockActive() {
+  const btn = appDock.querySelector('[data-dock-launchpad]');
+  if (!btn) return;
+  const on = isLaunchpadOpen();
+  btn.classList.toggle('is-active', on);
+  btn.setAttribute('aria-pressed', String(on));
+}
+
+function captureDock() {
+  const rects = new Map();
+  appDock.querySelectorAll('[data-dock-app]').forEach((el) => rects.set(el.dataset.dockApp, el.getBoundingClientRect()));
+  const lp = appDock.querySelector('[data-dock-launchpad]');
+  if (lp) rects.set('__launchpad', lp.getBoundingClientRect());
+  return { rects, pinnedCount: appDock.querySelectorAll('[data-dock-app]').length };
+}
 
 function dockIconHTML(id, extraClass = '') {
   const def = APP_MAP[id];
@@ -2066,14 +2307,62 @@ function dockIconHTML(id, extraClass = '') {
   return `<button class="dock-app ripple-host ${extraClass}" type="button" data-dock-app="${escapeHTML(id)}" aria-label="Open ${escapeHTML(def.name)}" title="${escapeHTML(def.name)}"><span class="dock-app__icon"><img src="apps/icons/${escapeHTML(id)}.png" alt="" draggable="false"></span></button>`;
 }
 
-function buildDock() {
+// Rebuild the dock. With `prev` (from captureDock) the change animates: a new
+// pin pops in, an unpinned icon lifts away, and the rest slide to new slots.
+// With no pinned apps the divider disappears and the dock is just the square
+// launchpad button.
+function buildDock(opts = {}) {
   const pinned = state.dock.filter((id) => APP_MAP[id]);
-  appDock.innerHTML = `
-    <div class="dock-pinned">${pinned.map((id) => dockIconHTML(id)).join('')}</div>
-    <span class="dock-sep" aria-hidden="true"></span>
-    <button class="dock-app dock-app--launchpad ripple-host${isLaunchpadOpen() ? ' is-active' : ''}" type="button" data-dock-launchpad aria-label="Open Launchpad" aria-pressed="${isLaunchpadOpen()}">
-      <span class="dock-app__icon"><img src="apps/icons/launchpad.png" alt="" draggable="false"></span>
-    </button>`;
+  const prev = opts.prev || null;
+  const animate = !!prev && !prefersReducedMotion();
+  if (animate && opts.leavingId && prev.rects.has(opts.leavingId)) {
+    const r = prev.rects.get(opts.leavingId);
+    const leaver = document.createElement('span');
+    leaver.className = 'dock-leaver';
+    leaver.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;`;
+    leaver.innerHTML = `<img src="apps/icons/${escapeHTML(opts.leavingId)}.png" alt="">`;
+    document.body.appendChild(leaver);
+    try {
+      const anim = leaver.animate([
+        { transform: 'translateY(0) scale(1) rotate(0deg)', opacity: 1 },
+        { transform: 'translateY(-14px) scale(1.18) rotate(-8deg)', opacity: 0.95, offset: 0.38 },
+        { transform: 'translateY(-34px) scale(0.2) rotate(-26deg)', opacity: 0 },
+      ], { duration: 360, easing: 'cubic-bezier(0.4, 0, 0.7, 0.3)' });
+      const drop = () => leaver.remove();
+      anim.finished.then(drop, drop);
+    } catch (_) { leaver.remove(); }
+  }
+  appDock.classList.toggle('is-empty', pinned.length === 0);
+  appDock.innerHTML = pinned.length
+    ? `<div class="dock-pinned">${pinned.map((id) => dockIconHTML(id)).join('')}</div><span class="dock-sep" aria-hidden="true"></span>${launchpadButtonHTML()}`
+    : launchpadButtonHTML();
+  syncDockActive();
+  if (!animate) return;
+  const hadSep = prev.pinnedCount > 0 && !!appDock.querySelector('.dock-sep');
+  appDock.querySelectorAll('.dock-app').forEach((el) => {
+    const key = el.dataset.dockApp || '__launchpad';
+    const old = prev.rects.get(key);
+    const now = el.getBoundingClientRect();
+    if (!old) {
+      if (el.dataset.dockApp) {
+        el.classList.add('is-entering');
+        el.addEventListener('animationend', () => el.classList.remove('is-entering'), { once: true });
+      }
+      return;
+    }
+    const dx = old.left - now.left;
+    const dy = old.top - now.top;
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+      try {
+        el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }], { duration: 420, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+      } catch (_) { /* no WAAPI */ }
+    }
+  });
+  const sep = appDock.querySelector('.dock-sep');
+  if (sep && !hadSep) {
+    sep.classList.add('is-entering');
+    sep.addEventListener('animationend', () => sep.classList.remove('is-entering'), { once: true });
+  }
 }
 
 // Launchpad order: grouped by genre, with Return always the very last app.
@@ -2104,14 +2393,20 @@ function filteredApps(query = '') {
   return list.filter((a) => a.name.toLowerCase().includes(q) || String(a.blurb || '').toLowerCase().includes(q));
 }
 
+const PIN_PATH = 'M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3z';
+
+function pinBadgeHTML() {
+  return `<svg class="lp-app__pin" viewBox="0 0 24 24" aria-hidden="true"><path d="${PIN_PATH}"/></svg>`;
+}
+
 function buildLaunchpad(query = lpSearch.value) {
   const list = filteredApps(query);
   launchpadGrid.innerHTML = list.map((a) => {
     const pinned = state.dock.includes(a.id);
     return `
-    <button class="lp-app ripple-host${pinned ? ' is-pinned' : ''}" type="button" data-app-id="${escapeHTML(a.id)}" aria-label="Open ${escapeHTML(a.name)}">
-      <span class="lp-app__icon"><img src="apps/icons/${escapeHTML(a.id)}.png" alt="" draggable="false" decoding="async">${pinned ? '<span class="lp-app__pin" aria-hidden="true"></span>' : ''}</span>
-      <span class="lp-app__label">${escapeHTML(a.name)}</span>
+    <button class="lp-app ripple-host${pinned ? ' is-pinned' : ''}" type="button" data-app-id="${escapeHTML(a.id)}" aria-label="Open ${escapeHTML(a.name)}${pinned ? ', pinned to dock' : ''}">
+      <span class="lp-app__icon"><img src="apps/icons/${escapeHTML(a.id)}.png" alt="" draggable="false" decoding="async"></span>
+      <span class="lp-app__label">${pinned ? pinBadgeHTML() : ''}<span class="lp-app__name">${escapeHTML(a.name)}</span></span>
     </button>`;
   }).join('');
   lpEmpty.hidden = list.length > 0;
@@ -2119,135 +2414,110 @@ function buildLaunchpad(query = lpSearch.value) {
   layoutLaunchpad();
 }
 
-// Fit every app on screen at the largest possible icon size. No scrolling.
-// The grid skips cells under the dock and pins Return to the bottom-right cell.
+// Update pin badges in place (no grid rebuild) so pinning pops the pin in
+// beside the name and unpinning twists it away.
+function syncLaunchpadPins(leavingIds = []) {
+  launchpadGrid.querySelectorAll('.lp-app').forEach((el) => {
+    const id = el.dataset.appId;
+    const pinned = state.dock.includes(id);
+    el.classList.toggle('is-pinned', pinned);
+    const label = el.querySelector('.lp-app__label');
+    const name = label?.querySelector('.lp-app__name')?.textContent || APP_MAP[id]?.name || id;
+    el.setAttribute('aria-label', `Open ${name}${pinned ? ', pinned to dock' : ''}`);
+    if (!label) return;
+    const pin = label.querySelector('.lp-app__pin');
+    if (pinned) {
+      if (!pin) {
+        label.insertAdjacentHTML('afterbegin', pinBadgeHTML());
+        const fresh = label.querySelector('.lp-app__pin');
+        fresh.classList.add('is-new');
+        fresh.addEventListener('animationend', () => fresh.classList.remove('is-new'), { once: true });
+      } else {
+        pin.classList.remove('is-leaving');
+      }
+    } else if (pin) {
+      if (leavingIds.includes(id)) {
+        pin.classList.remove('is-new');
+        pin.classList.add('is-leaving');
+        pin.addEventListener('animationend', () => { if (!state.dock.includes(id)) pin.remove(); }, { once: true });
+      } else {
+        pin.remove();
+      }
+    }
+  });
+}
+
+// Fixed 5-column x 4-row launchpad grid. The script never rearranges cells; it
+// only picks the icon size that fits the cells (and drops labels when the
+// keyboard leaves too little height). Return is always the last app/cell.
+const LP_COLS = 5;
+const LP_ROWS = 4;
 function layoutLaunchpad() {
   const items = Array.from(launchpadGrid.querySelectorAll('.lp-app'));
   const n = items.length;
-  const kbOpen = softKb.classList.contains('is-open') && isLaunchpadOpen();
-  const kbH = kbOpen ? softKb.offsetHeight + 8 * uiScale : 0;
-  launchpadEl.style.setProperty('--lp-kb', `${Math.round(kbH)}px`);
-  const gridW = launchpadGrid.clientWidth;
-  const gridH = launchpadGrid.clientHeight;
-  if (!n || gridW < 20 || gridH < 20) return;
-
   const px = uiScale;
-  let dock = null;
-  if (appDock.classList.contains('is-visible')) {
+  const kbOpen = softKb.classList.contains('is-open') && isLaunchpadOpen();
+  const kbH = kbOpen ? softKb.offsetHeight + 8 * px : 0;
+  launchpadEl.style.setProperty('--lp-kb', `${Math.round(kbH)}px`);
+  // Reserve a strip along the bottom for the dock (the grid sits above it).
+  let dockSpace = 0;
+  if (!kbOpen && appDock.classList.contains('is-visible')) {
     const ds = getComputedStyle(appDock);
-    const dl = parseFloat(ds.left) || 0;
-    const db = parseFloat(ds.bottom) || 0;
-    const dw = appDock.offsetWidth;
-    const dh = appDock.offsetHeight;
-    if (dw > 0 && dh > 0) {
-      dock = { left: dl, right: dl + dw, top: window.innerHeight - db - dh, bottom: window.innerHeight - db };
-    }
+    const dockBottom = parseFloat(ds.bottom) || 0;
+    const dockH = appDock.offsetHeight;
+    if (dockH > 0) dockSpace = Math.round(dockBottom + dockH + 4 * px);
   }
-  const gridRect = launchpadGrid.getBoundingClientRect();
-  const gridLeft = gridRect.left;
-  const gridTop = gridRect.top;
+  launchpadEl.style.setProperty('--lp-dock', `${dockSpace}px`);
+  if (!n) {
+    launchpadGrid.classList.remove('is-tight');
+    return;
+  }
+  const gridW = launchpadEl.clientWidth - (parseFloat(getComputedStyle(launchpadEl).paddingLeft) || 0) - (parseFloat(getComputedStyle(launchpadEl).paddingRight) || 0);
+  const gridH = launchpadGrid.clientHeight;
+  if (gridW < 20 || gridH < 20) return;
+  const query = lpSearch.value.trim();
+  const rows = query ? Math.max(1, Math.min(LP_ROWS, Math.ceil(n / LP_COLS))) : LP_ROWS;
+  const gapX = Math.max(6 * px, Math.min(24 * px, gridW * 0.022));
+  const gapY = Math.max(3 * px, Math.min(16 * px, gridH * 0.028));
+  const fullCellW = (gridW - gapX * (LP_COLS - 1)) / LP_COLS;
+  const cellH = (gridH - gapY * (rows - 1)) / rows;
   const labelEl = items[0].querySelector('.lp-app__label');
   const labelFont = labelEl ? (parseFloat(getComputedStyle(labelEl).fontSize) || 11 * px) : 11 * px;
   const labelReserve = labelFont * 1.18 + 4 * px + 2;
-  const maxIcon = Math.max(48, 124 * px);
-  const hasReturn = items.some((el) => el.dataset.appId === 'return');
-
-  const compute = (useDock) => {
-    let found = null;
-    const firstCols = n < 4 ? 4 : 1;
-    for (let cols = firstCols; cols <= Math.max(n, 4); cols++) {
-      const gapX = Math.max(4 * px, Math.min(14 * px, gridW * 0.011));
-      const gapY = Math.max(4 * px, Math.min(12 * px, gridH * 0.022));
-      const cw = (gridW - gapX * (cols - 1)) / cols;
-      if (cw < 22 * px) break;
-      for (let rows = 1; rows <= n; rows++) {
-        const ch = (gridH - gapY * (rows - 1)) / rows;
-        if (ch - labelReserve < 12 * px) break;
-        const blocked = (r, c) => {
-          if (!useDock || !dock) return false;
-          const x0 = gridLeft + c * (cw + gapX);
-          const x1 = x0 + cw;
-          const y0 = gridTop + r * (ch + gapY);
-          const y1 = y0 + ch;
-          const m = 4 * px;
-          return !(x1 <= dock.left - m || x0 >= dock.right + m || y1 <= dock.top - m || y0 >= dock.bottom + m);
-        };
-        if (hasReturn && blocked(rows - 1, cols - 1)) continue;
-        let usable = 0;
-        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (!blocked(r, c)) usable++;
-        if (usable < n) continue;
-        const icon = Math.min(cw - 2 * px, ch - labelReserve, maxIcon);
-        if (icon < 12 * px) continue;
-        const extra = usable - n;
-        const better = !found
-          || icon > found.icon + 0.75
-          || (Math.abs(icon - found.icon) <= 0.75 && (extra < found.extra || (extra === found.extra && cols < found.cols)));
-        if (better) found = { cols, rows, cw, ch, gapX, gapY, icon, extra, blocked };
-        break;
-      }
-    }
-    return found;
-  };
-  const best = compute(true) || compute(false);
-  if (!best) {
-    // No room for a full fit (tiny window plus keyboard): fall back to a
-    // scrollable grid instead of clipping the apps away.
-    launchpadGrid.classList.add('is-overflow');
-    ['--lp-cols', '--lp-rows', '--lp-gap-x', '--lp-gap-y', '--lp-icon'].forEach((name) => launchpadGrid.style.removeProperty(name));
-    items.forEach((el) => { el.style.gridColumn = ''; el.style.gridRow = ''; });
-    return;
-  }
-  launchpadGrid.classList.remove('is-overflow');
-
-  launchpadGrid.style.setProperty('--lp-cols', String(best.cols));
-  launchpadGrid.style.setProperty('--lp-rows', String(best.rows));
-  launchpadGrid.style.setProperty('--lp-gap-x', `${best.gapX.toFixed(2)}px`);
-  launchpadGrid.style.setProperty('--lp-gap-y', `${best.gapY.toFixed(2)}px`);
-  launchpadGrid.style.setProperty('--lp-icon', `${Math.max(12, Math.floor(best.icon))}px`);
-
-  const returnEl = hasReturn ? items.find((el) => el.dataset.appId === 'return') : null;
-  const regular = returnEl ? items.filter((el) => el !== returnEl) : items;
-  const returnCell = returnEl ? { r: best.rows - 1, c: best.cols - 1 } : null;
-  const freeCells = [];
-  for (let r = 0; r < best.rows; r++) {
-    for (let c = 0; c < best.cols; c++) {
-      if (best.blocked(r, c)) continue;
-      if (returnCell && r === returnCell.r && c === returnCell.c) continue;
-      freeCells.push({ r, c });
-    }
-  }
-  // Return stays bottom-right; the remaining apps fill toward it so any unused
-  // cells sit at the start of the bottom row beside the dock.
-  let chosen;
-  if (returnEl) {
-    const drop = new Set();
-    let extra = freeCells.length - regular.length;
-    for (let r = best.rows - 1; r >= 0 && extra > 0; r--) {
-      const rowIdx = [];
-      freeCells.forEach((cell, i) => { if (cell.r === r) rowIdx.push(i); });
-      const k = Math.min(extra, rowIdx.length);
-      for (let i = 0; i < k; i++) drop.add(rowIdx[i]);
-      extra -= k;
-    }
-    chosen = freeCells.filter((_, i) => !drop.has(i));
+  const maxIcon = 128 * px;
+  // Height decides the icon size on wide screens. The grid is then narrowed so
+  // the five columns hug the icons instead of spreading across the whole screen.
+  const heightIcon = Math.min(cellH - labelReserve, maxIcon);
+  const tight = heightIcon < 30 * px;
+  let cellW;
+  let icon;
+  if (tight) {
+    icon = Math.min(fullCellW - 8 * px, cellH - 6 * px, maxIcon);
+    cellW = Math.min(fullCellW, Math.max(58 * px, icon + 16 * px));
   } else {
-    chosen = freeCells.slice(0, regular.length);
+    cellW = Math.min(fullCellW, Math.max(104 * px, heightIcon + 30 * px));
+    icon = Math.min(cellW - 8 * px, heightIcon);
   }
-  const place = (el, cell) => {
-    if (!cell) { el.style.gridColumn = ''; el.style.gridRow = ''; return; }
-    el.style.gridColumn = `${cell.c + 1} / span 1`;
-    el.style.gridRow = `${cell.r + 1} / span 1`;
-  };
-  regular.forEach((el, i) => place(el, chosen[i]));
-  if (returnEl) place(returnEl, returnCell);
+  const usedW = cellW * LP_COLS + gapX * (LP_COLS - 1);
+  launchpadGrid.classList.toggle('is-tight', tight);
+  launchpadGrid.style.setProperty('--lp-grid-w', `${Math.max(0, Math.floor(usedW))}px`);
+  launchpadGrid.style.setProperty('--lp-cols', String(LP_COLS));
+  launchpadGrid.style.setProperty('--lp-rows', String(rows));
+  launchpadGrid.style.setProperty('--lp-gap-x', `${gapX.toFixed(2)}px`);
+  launchpadGrid.style.setProperty('--lp-gap-y', `${gapY.toFixed(2)}px`);
+  launchpadGrid.style.setProperty('--lp-icon', `${Math.max(12, Math.floor(icon))}px`);
 }
 
-window.addEventListener('resize', () => { if (isLaunchpadOpen()) layoutLaunchpad(); });
+// Re-run once the dock's own size transition has settled after a resize.
+window.addEventListener('resize', () => {
+  if (!isLaunchpadOpen()) return;
+  layoutLaunchpad();
+  window.clearTimeout(lpResizeTimer);
+  lpResizeTimer = window.setTimeout(() => { if (isLaunchpadOpen()) layoutLaunchpad(); }, 360);
+});
 
 function openLaunchpad() {
   if (overlayOpen() || isLaunchpadOpen()) return;
-  app.dataset.launchpad = 'open';
-  launchpadEl.setAttribute('aria-hidden', 'false');
   syncRotationPause();
   window.clearTimeout(chromeTimer);
   chromeTimer = 0;
@@ -2255,34 +2525,21 @@ function openLaunchpad() {
   appDock.classList.add('is-visible');
   window.clearTimeout(islandTimer);
   window.clearTimeout(lpCloseAnim);
+  window.clearTimeout(lpEnterTimer);
   lpSearch.value = '';
+  app.dataset.launchpad = 'open';
+  launchpadEl.setAttribute('aria-hidden', 'false');
+  launchpadEl.classList.remove('is-entering');
   buildDock();
   buildLaunchpad('');
   renderIsland();
-  try { launchpadEl.getAnimations({ subtree: false }).forEach((a) => a.cancel()); } catch (_) { /* ignore */ }
-  // Every app enters together: soft fade, blur clearing, and a small settle.
-  const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const items = Array.from(launchpadGrid.querySelectorAll('.lp-app'));
-  items.forEach((el) => el.getAnimations().forEach((a) => { try { a.cancel(); } catch (_) { /* ignore */ } }));
-  if (!reduceMotion) {
-    try {
-      const lift = Math.round(18 * uiScale);
-      const blur = Math.max(10, Math.round(18 * uiScale));
-      items.forEach((el) => {
-        el.animate([
-          { opacity: 0, transform: `translateY(${lift}px) scale(0.78)`, filter: `blur(${blur}px)`, offset: 0, easing: 'cubic-bezier(0.32, 0.05, 0.24, 1)' },
-          { opacity: 1, transform: 'translateY(0) scale(1.025)', filter: 'blur(0px)', offset: 0.6, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' },
-          { opacity: 1, transform: 'translateY(0) scale(1)', filter: 'blur(0px)', offset: 1 },
-        ], { duration: 760, delay: 20, fill: 'backwards' });
-      });
-      const head = launchpadEl.querySelector('.lp-head');
-      if (head) head.animate([
-        { opacity: 0, transform: 'translateY(-10px)', filter: `blur(${Math.max(4, Math.round(blur * 0.45))}px)` },
-        { opacity: 1, transform: 'none', filter: 'blur(0px)' },
-      ], { duration: 560, delay: 10, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards' });
-    } catch (_) { /* no WAAPI */ }
+  void launchpadEl.offsetWidth;
+  if (!prefersReducedMotion()) {
+    launchpadEl.classList.add('is-entering');
+    lpEnterTimer = window.setTimeout(() => launchpadEl.classList.remove('is-entering'), 780);
   }
   window.requestAnimationFrame(() => {
+    syncDockActive();
     const first = launchpadGrid.querySelector('.lp-app');
     if (first) { try { first.focus({ preventScroll: true }); } catch (_) { /* ignore */ } }
   });
@@ -2290,31 +2547,35 @@ function openLaunchpad() {
 
 function closeLaunchpad(skipResume = false) {
   if (!isLaunchpadOpen()) return;
-  const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const items = Array.from(launchpadGrid.querySelectorAll('.lp-app'));
-  items.forEach((el) => el.getAnimations().forEach((a) => { try { a.cancel(); } catch (_) { /* ignore */ } }));
-  if (!reduceMotion) {
-    try {
-      items.forEach((el) => {
-        el.animate([
-          { opacity: 1, transform: 'none', filter: 'blur(0px)' },
-          { opacity: 0, transform: 'scale(0.9)', filter: 'blur(10px)' },
-        ], { duration: 230, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' });
-      });
-    } catch (_) { /* no WAAPI */ }
-  }
+  window.clearTimeout(lpEnterTimer);
+  launchpadEl.classList.remove('is-entering');
   app.dataset.launchpad = 'closing';
   window.clearTimeout(lpCloseAnim);
   lpCloseAnim = window.setTimeout(() => {
-    app.dataset.launchpad = 'closed';
-    launchpadEl.setAttribute('aria-hidden', 'true');
-  }, 300);
-  launchpadEl.setAttribute('aria-hidden', 'true');
+    if (app.dataset.launchpad === 'closing') {
+      app.dataset.launchpad = 'closed';
+      launchpadEl.setAttribute('aria-hidden', 'true');
+    }
+  }, prefersReducedMotion() ? 40 : 380);
+  syncDockActive();
   closeSoftKeyboard();
-  pinDrag = null;
-  if (skipResume) { buildDock(); renderIsland(); return; }
+  cancelPinDrag();
+  // Once the fade + blur out has finished, let the island come back.
+  window.setTimeout(() => { if (app.dataset.launchpad === 'closed') renderIsland(); }, prefersReducedMotion() ? 70 : 400);
+  if (skipResume) { renderIsland(); return; }
   resumeAfterOverlay();
-  buildDock();
+}
+
+// Drop any in-flight pin drag (ghost, lift, drop ring) without changing state.
+function cancelPinDrag() {
+  const d = pinDrag;
+  pinDrag = null;
+  if (!d) return;
+  window.clearTimeout(d.holdTimer);
+  d.ghost?.remove();
+  d.el?.classList.remove('is-lifted');
+  dockDrop.classList.remove('is-active', 'is-unpin');
+  document.body.classList.remove('is-pinning');
 }
 
 function toggleLaunchpad() {
@@ -2349,7 +2610,7 @@ function startPinDrag() {
   document.body.appendChild(ghost);
   pinDrag.ghost = ghost;
   document.body.classList.add('is-pinning');
-  if (pinDrag.from === 'dock') pinDrag.el?.classList.add('is-lifted');
+  pinDrag.el?.classList.add('is-lifted');
   try { navigator.vibrate?.(8); } catch (_) { /* optional */ }
 }
 
@@ -2380,16 +2641,20 @@ function endPinDrag(event) {
   if (!d.started) { pinDrag = null; return; }
   dockDragAt = performance.now();
   const res = setDockFromEvent(event.clientX, event.clientY);
-  pinDrag = null;
-  dockDrop.classList.remove('is-active', 'is-unpin');
-  document.body.classList.remove('is-pinning');
-  d.ghost?.remove();
-  d.el?.classList.remove('is-lifted');
+  cancelPinDrag();
   const id = d.appId;
+  const prev = captureDock();
+  const leaving = [];
+  let changed = false;
   if (res.overDock) {
     if (!state.dock.includes(id)) {
       if (state.dock.length < 6) state.dock.push(id);
-      else state.dock[state.dock.length - 1] = id;
+      else {
+        const evicted = state.dock[state.dock.length - 1];
+        state.dock[state.dock.length - 1] = id;
+        if (evicted && evicted !== id) leaving.push(evicted);
+      }
+      changed = true;
     } else if (d.from === 'dock') {
       const btns = Array.from(appDock.querySelectorAll('.dock-pinned [data-dock-app]'));
       let target = btns.length - 1;
@@ -2400,14 +2665,20 @@ function endPinDrag(event) {
       const cur = state.dock.indexOf(id);
       state.dock.splice(cur, 1);
       state.dock.splice(Math.min(target, state.dock.length), 0, id);
+      changed = true;
     }
   } else if (res.unpin) {
-    state.dock = state.dock.filter((x) => x !== id);
+    if (state.dock.includes(id)) {
+      state.dock = state.dock.filter((x) => x !== id);
+      leaving.push(id);
+      changed = true;
+    }
   }
+  if (!changed) return;
   persist();
   applyUiPrefs();
-  buildDock();
-  buildLaunchpad(lpSearch.value);
+  buildDock({ prev, leavingId: leaving[0] || null });
+  syncLaunchpadPins(leaving);
 }
 
 function onPinDown(event) {
@@ -2590,6 +2861,7 @@ function closeApp({ skipResume = false } = {}) {
 function openApp(id, originEl = null, options = null) {
   const def = getApp(id);
   if (!def) return;
+  lastAppActivityAt = performance.now();
 
   let originRect = null;
   if (originEl && typeof originEl.getBoundingClientRect === 'function') {
@@ -2672,9 +2944,9 @@ function openApp(id, originEl = null, options = null) {
   try {
     appRuntime.splashAnim = appSplashIconWrap.animate(
       [
-        { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${sc.toFixed(3)})`, borderRadius: '22%', offset: 0, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
-        { transform: 'translate(0px, -20px) scale(1.09)', borderRadius: '26%', offset: 0.58, easing: 'cubic-bezier(0.3, 0, 0.2, 1)' },
-        { transform: 'translate(0px, -4px) scale(1)', borderRadius: '24%', offset: 1 },
+        { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${sc.toFixed(3)})`, offset: 0, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+        { transform: 'translate(0px, -20px) scale(1.09)', offset: 0.58, easing: 'cubic-bezier(0.3, 0, 0.2, 1)' },
+        { transform: 'translate(0px, -4px) scale(1)', offset: 1 },
       ],
       { duration: 760, fill: 'both' }
     );
@@ -2958,7 +3230,7 @@ function pushNotification(appId, title, body, opts = {}) {
   state.notifications.unshift(n);
   state.notifications = state.notifications.slice(0, 30);
   persist();
-  if (isControlOpen()) renderControlCenter();
+  if (isControlOpen()) syncControlCenter();
   if (!opts.silent) {
     const id = String(appId || 'system');
     const cat = id === 'calendar' ? 'calendar' : id === 'reminders' ? 'reminders' : id === 'news' ? 'news' : 'alert';
@@ -3316,19 +3588,14 @@ function renderControlCenter() {
       <button class="cc-done ripple-host" type="button" data-cc-close>Done</button>
     </header>
     <div class="cc-top">
-      <div class="cc-tiles">
-        <button class="cc-tile ripple-host${wifiOn ? ' is-on' : ''}" type="button" data-cc-toggle="wifi" aria-pressed="${wifiOn}"><span class="cc-tile__icon">${icon('wifi', 20)}</span><span class="cc-tile__text"><strong>Wi-Fi</strong><small>${wifiOn ? escapeHTML(ui.wifiName) : 'Off'}</small></span></button>
-        <button class="cc-tile ripple-host${dndOn ? ' is-on' : ''}" type="button" data-cc-toggle="dnd" aria-pressed="${dndOn}"><span class="cc-tile__icon">${icon('moon', 20)}</span><span class="cc-tile__text"><strong>Do Not Disturb</strong><small>${dndOn ? 'On' : 'Off'}</small></span></button>
-        <button class="cc-tile ripple-host${darkOn ? ' is-on' : ''}" type="button" data-cc-toggle="dark" aria-pressed="${darkOn}"><span class="cc-tile__icon">${icon(darkOn ? 'moon' : 'sun', 20)}</span><span class="cc-tile__text"><strong>${darkOn ? 'Dark' : 'Light'}</strong><small>${darkOn ? 'Dark mode on' : 'Light mode on'}</small></span></button>
-        <button class="cc-tile ripple-host${nightOn ? ' is-on' : ''}" type="button" data-cc-toggle="night" aria-pressed="${nightOn}"><span class="cc-tile__icon">${icon('sparkle', 20)}</span><span class="cc-tile__text"><strong>Night mode</strong><small>${nightOn ? 'On' : 'Off'}</small></span></button>
-      </div>
+      <div class="cc-tiles" data-cc-tiles></div>
       <div class="cc-sliders">
         <div class="cc-slider-row"><span class="cc-slider-ico">${icon('brightness', 17)}</span><div class="cc-slider-main"><div class="cc-slider-head"><small>Brightness</small><b data-m3s-out="brightness">${Math.round(ui.brightness * 100)}%</b></div>${m3Slider({ key: 'brightness', value: ui.brightness, min: 0.25, max: 1, step: 0.05, format: 'percent', ariaLabel: 'Brightness' })}</div></div>
         <div class="cc-slider-row"><span class="cc-slider-ico">${icon('volume', 17)}</span><div class="cc-slider-main"><div class="cc-slider-head"><small>Media volume</small><b data-m3s-out="volume">${Math.round(ui.volume * 100)}%</b></div>${m3Slider({ key: 'volume', value: ui.volume, min: 0, max: 1, step: 0.05, format: 'percent', ariaLabel: 'Media volume' })}</div></div>
         <div class="cc-slider-row"><span class="cc-slider-ico">${icon('alarm', 17)}</span><div class="cc-slider-main"><div class="cc-slider-head"><small>Alarm volume</small><b data-m3s-out="alarmVolume">${Math.round(ui.alarmVolume * 100)}%</b></div>${m3Slider({ key: 'alarmVolume', value: ui.alarmVolume, min: 0, max: 1, step: 0.05, format: 'percent', ariaLabel: 'Alarm volume' })}</div></div>
       </div>
     </div>
-    ${ccMediaHTML()}
+    <div data-cc-media-box></div>
     <div class="cc-shortcuts">
       <button class="cc-shortcut ripple-host" type="button" data-cc-shortcut="alarms"><span>${icon('alarm', 20)}</span><strong>Alarms</strong></button>
       <button class="cc-shortcut ripple-host" type="button" data-cc-shortcut="home"><span>${icon('home', 20)}</span><strong>Home</strong></button>
@@ -3336,23 +3603,120 @@ function renderControlCenter() {
       <button class="cc-shortcut ripple-host" type="button" data-cc-shortcut="musicapp"><span>${icon('music', 20)}</span><strong>Music</strong></button>
     </div>
     <section class="cc-section">
-      <div class="cc-section__head"><span class="app-eyebrow">${icon('sparkle', 13)} Live activities</span><small>${live.length}</small></div>
-      ${live.length ? `<div class="cc-list">${live.map((it) => `
-        <button class="cc-row ripple-host" type="button" data-cc-live="${it.kind}" data-cc-app="${it.app}" data-cc-tab="${it.tab || ''}">
-          <span class="cc-row__icon">${icon(it.icon, 18)}</span>
-          <span class="cc-row__text"><strong>${escapeHTML(it.title)}</strong><small>${escapeHTML(it.sub)}</small></span>
-          <span class="cc-row__arrow">${icon('chevronRight', 15)}</span>
-        </button>`).join('')}</div>` : `<p class="cc-empty">No live activities right now</p>`}
+      <div class="cc-section__head"><span class="app-eyebrow">${icon('sparkle', 13)} Live activities</span><small data-cc-live-count>${live.length}</small></div>
+      <div class="cc-list" data-cc-live-list></div>
+      <p class="cc-empty" data-cc-live-empty>No live activities right now</p>
     </section>
     <section class="cc-section">
-      <div class="cc-section__head"><span class="app-eyebrow">${icon('bell', 13)} Notifications</span>${notifs.length ? '<button class="cc-link ripple-host" type="button" data-cc-clear-notifs>Clear all</button>' : `<small>${notifs.length}</small>`}</div>
-      ${notifs.length ? `<div class="cc-list">${notifs.map((n) => `
-        <div class="cc-row cc-row--notif">
-          <span class="cc-row__icon">${icon(n.app === 'clock' ? 'alarm' : n.app === 'system' ? 'refresh' : 'bell', 18)}</span>
-          <span class="cc-row__text"><strong>${escapeHTML(n.title)}</strong><small>${escapeHTML(n.body)} · ${escapeHTML(timeAgoLabel(n.ts, now))}</small></span>
-          <button class="cc-row__x ripple-host" type="button" data-cc-dismiss="${escapeHTML(n.id)}" aria-label="Dismiss notification">${icon('close', 13)}</button>
-        </div>`).join('')}</div>` : `<p class="cc-empty">No notifications</p>`}
+      <div class="cc-section__head"><span class="app-eyebrow">${icon('bell', 13)} Notifications</span><button class="cc-link ripple-host" type="button" data-cc-clear-notifs hidden>Clear all</button><small data-cc-notif-count>${notifs.length}</small></div>
+      <div class="cc-list" data-cc-notif-list></div>
+      <p class="cc-empty" data-cc-notif-empty>No notifications</p>
     </section>`;
+  ccSeen = { tiles: new Set(), live: new Set(), notifs: new Set() };
+  syncControlCenter();
+}
+
+/* In-place Control Center updates: only the parts that changed are touched, new
+   rows slide in, and rows that move are nudged with a FLIP animation. */
+let ccSeen = { tiles: new Set(), live: new Set(), notifs: new Set() };
+
+function patchKeyedList(container, items, renderItem, { keyAttr = 'data-key', freshClass = 'is-new', seen = null } = {}) {
+  if (!container) return;
+  const prevTops = new Map();
+  const prevEls = new Map();
+  Array.from(container.children).forEach((el) => {
+    const k = el.getAttribute(keyAttr);
+    if (k) { prevEls.set(k, el); prevTops.set(k, el.getBoundingClientRect().top); }
+  });
+  const keys = new Set(items.map((it) => String(it.key)));
+  prevEls.forEach((el, k) => { if (!keys.has(k)) el.remove(); });
+  const desired = [];
+  items.forEach((it) => {
+    const k = String(it.key);
+    const html = renderItem(it);
+    let el = prevEls.get(k);
+    let isFresh = false;
+    if (!el || el.dataset.sig !== html) {
+      const tmp = document.createElement('template');
+      tmp.innerHTML = html.trim();
+      const next = tmp.content.firstElementChild;
+      if (!next) return;
+      next.setAttribute(keyAttr, k);
+      next.dataset.sig = html;
+      if (el) el.replaceWith(next); else isFresh = true;
+      el = next;
+    }
+    if (isFresh) {
+      const already = seen ? seen.has(k) : false;
+      if (!already) el.classList.add(freshClass);
+      if (seen) seen.add(k);
+    }
+    desired.push(el);
+  });
+  desired.forEach((el, i) => {
+    const cur = container.children[i] || null;
+    if (cur !== el) container.insertBefore(el, cur);
+  });
+  while (container.children.length > desired.length) container.lastElementChild.remove();
+  Array.from(container.children).forEach((el) => {
+    const k = el.getAttribute(keyAttr);
+    const before = prevTops.get(k);
+    if (before === undefined) return;
+    const dy = before - el.getBoundingClientRect().top;
+    if (Math.abs(dy) > 0.5 && el.animate) {
+      try {
+        el.animate([{ transform: `translateY(${dy.toFixed(1)}px)` }, { transform: 'translateY(0)' }], { duration: 280, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+      } catch (_) { /* ignore */ }
+    }
+  });
+}
+
+function ccTiles() {
+  const ui = state.ui;
+  const darkOn = state.theme.scheme === 'dark';
+  const nightOn = !!ui.nightMode || !!(night && night.active);
+  return [
+    { key: 'wifi', id: 'wifi', icon: 'wifi', title: 'Wi-Fi', sub: ui.wifi ? ui.wifiName : 'Off', on: !!ui.wifi },
+    { key: 'mute', id: 'mute', icon: ui.mute ? 'micOff' : 'mic', title: 'Mute', sub: ui.mute ? 'Mic muted' : 'Off', on: !!ui.mute },
+    { key: 'dnd', id: 'dnd', icon: 'moon', title: 'Do Not Disturb', sub: ui.dnd ? 'On' : 'Off', on: !!ui.dnd },
+    { key: 'dark', id: 'dark', icon: darkOn ? 'moon' : 'sun', title: darkOn ? 'Dark' : 'Light', sub: darkOn ? 'Dark mode on' : 'Light mode on', on: darkOn },
+    { key: 'night', id: 'night', icon: 'moon', title: 'Night mode', sub: nightOn ? 'On' : 'Off', on: nightOn },
+  ];
+}
+
+function syncControlCenter({ freshNotifId = '' } = {}) {
+  if (!ccBody) return;
+  const tilesBox = ccBody.querySelector('[data-cc-tiles]');
+  if (tilesBox) patchKeyedList(tilesBox, ccTiles(), (t) => `<button class="cc-tile ripple-host${t.on ? ' is-on' : ''}" type="button" data-cc-toggle="${t.id}" aria-pressed="${t.on}"><span class="cc-tile__icon">${icon(t.icon, 20)}</span><span class="cc-tile__text"><strong>${escapeHTML(t.title)}</strong><small>${escapeHTML(t.sub)}</small></span></button>`, { seen: ccSeen.tiles });
+  const mediaBox = ccBody.querySelector('[data-cc-media-box]');
+  if (mediaBox) {
+    const mediaHTML = ccMediaHTML();
+    if (mediaBox.dataset.sig !== mediaHTML) {
+      const had = !!mediaBox.firstElementChild;
+      mediaBox.dataset.sig = mediaHTML;
+      mediaBox.innerHTML = mediaHTML;
+      if (had && mediaBox.firstElementChild) mediaBox.firstElementChild.classList.add('is-new');
+    }
+  }
+  const live = ccLiveItems();
+  const liveList = ccBody.querySelector('[data-cc-live-list]');
+  patchKeyedList(liveList, live.map((it) => ({ ...it, key: `${it.kind}:${it.title}:${it.app}` })), (it) => `<button class="cc-row ripple-host" type="button" data-cc-live="${it.kind}" data-cc-app="${it.app}" data-cc-tab="${it.tab || ''}"><span class="cc-row__icon">${icon(it.icon, 18)}</span><span class="cc-row__text"><strong>${escapeHTML(it.title)}</strong><small>${escapeHTML(it.sub)}</small></span><span class="cc-row__arrow">${icon('chevronRight', 15)}</span></button>`, { seen: ccSeen.live });
+  const liveEmpty = ccBody.querySelector('[data-cc-live-empty]');
+  if (liveEmpty) liveEmpty.hidden = live.length > 0;
+  const liveCount = ccBody.querySelector('[data-cc-live-count]');
+  if (liveCount) liveCount.textContent = String(live.length);
+  const notifs = state.notifications || [];
+  const now = Date.now();
+  const notifList = ccBody.querySelector('[data-cc-notif-list]');
+  patchKeyedList(notifList, notifs.map((n) => ({ ...n, key: n.id })), (n) => `<div class="cc-row cc-row--notif${n.id === freshNotifId ? ' is-fresh' : ''}"><span class="cc-row__icon">${icon(n.app === 'clock' ? 'alarm' : n.app === 'system' ? 'refresh' : 'bell', 18)}</span><span class="cc-row__text"><strong>${escapeHTML(n.title)}</strong><small>${escapeHTML(n.body)} · ${escapeHTML(timeAgoLabel(n.ts, now))}</small></span><button class="cc-row__x ripple-host" type="button" data-cc-dismiss="${escapeHTML(n.id)}" aria-label="Dismiss notification">${icon('close', 13)}</button></div>`, { seen: ccSeen.notifs });
+  const notifEmpty = ccBody.querySelector('[data-cc-notif-empty]');
+  if (notifEmpty) notifEmpty.hidden = notifs.length > 0;
+  const clearBtn = ccBody.querySelector('[data-cc-clear-notifs]');
+  if (clearBtn) clearBtn.hidden = !notifs.length;
+  const notifCount = ccBody.querySelector('[data-cc-notif-count]');
+  if (notifCount && notifs.length) notifCount.textContent = String(notifs.length);
+  const dt = ccBody.querySelector('#cc-datetime');
+  if (dt) dt.textContent = ccDateLabel();
 }
 
 function timeAgoLabel(ts, now = Date.now()) {
@@ -3364,7 +3728,7 @@ function timeAgoLabel(ts, now = Date.now()) {
 }
 
 function openControlCenter() {
-  if (isControlOpen() || isEditorOpen() || isManagerOpen() || isLaunchpadOpen() || musicOpen() || frameOpen()) return;
+  if (isControlOpen() || isEditorOpen() || isManagerOpen()) return;
   app.dataset.control = 'open';
   controlEl.setAttribute('aria-hidden', 'false');
   ccOpenAt = performance.now();
@@ -3385,6 +3749,8 @@ function closeControlCenter(skipResume = false) {
   controlEl.setAttribute('aria-hidden', 'true');
   controlEl.style.removeProperty('--cc-pull');
   ccCloseDrag = null;
+  // Changes made in Control Center are reflected in any open Settings panel.
+  syncUiControls();
   if (skipResume) { renderIsland(); return; }
   if (activeApp) { syncRotationPause(); renderIsland(); return; }
   resumeAfterOverlay();
@@ -3396,13 +3762,14 @@ ccBody.addEventListener('click', (event) => {
   if (toggle) {
     const key = toggle.dataset.ccToggle;
     if (key === 'wifi') setUiPref('wifi', !state.ui.wifi);
+    else if (key === 'mute') setUiPref('mute', !state.ui.mute);
     else if (key === 'dnd') setUiPref('dnd', !state.ui.dnd);
-    else if (key === 'night') setUiPref('nightMode', !state.ui.nightMode);
+    else if (key === 'night') setUiPref('nightMode', !(state.ui.nightMode || (night && night.active)));
     else if (key === 'dark') {
       if (state.theme.scheme === 'dark') setScheme('light');
       else setScheme('dark');
     }
-    renderControlCenter();
+    syncControlCenter();
     renderIsland();
     return;
   }
@@ -3434,10 +3801,10 @@ ccBody.addEventListener('click', (event) => {
   const dismiss = event.target.closest('[data-cc-dismiss]');
   if (dismiss) {
     state.notifications = state.notifications.filter((n) => n.id !== dismiss.dataset.ccDismiss);
-    persist(); renderControlCenter(); return;
+    persist(); syncControlCenter(); return;
   }
   if (event.target.closest('[data-cc-clear-notifs]')) {
-    state.notifications = []; persist(); renderControlCenter(); return;
+    state.notifications = []; persist(); syncControlCenter(); return;
   }
 });
 ccScrim.addEventListener('click', () => closeControlCenter());
@@ -3457,6 +3824,7 @@ const ccSliderDetach = attachM3Sliders(ccBody, (key, value, phase) => {
     state.ui.alarmVolume = value;
     if (phase === 'end') persist();
   }
+  syncUiControls(key);
 });
 
 // Drag the panel up to close it.
@@ -3483,7 +3851,7 @@ window.addEventListener('pointerup', (event) => {
 let ccPull = null;
 window.addEventListener('pointerdown', (event) => {
   if (event.pointerType === 'mouse' && event.button !== 0) return;
-  if (isControlOpen() || isEditorOpen() || isManagerOpen() || isLaunchpadOpen() || musicOpen() || frameOpen()) return;
+  if (isControlOpen() || isEditorOpen() || isManagerOpen()) return;
   if (event.clientY > 34 * Math.max(0.85, uiScale)) return;
   ccPull = { id: event.pointerId, x: event.clientX, y: event.clientY, started: false };
 }, true);
@@ -3530,8 +3898,9 @@ const KB_SYMBOLS = [
 let kbTarget = null;
 let kbHideTimer = 0;
 let kbShift = false;
+let kbCaps = false;
 let kbMode = 'abc';
-let kbBuilt = false;
+let kbLastShiftAt = 0;
 
 function isTextTarget(el) {
   if (!el || !(el instanceof HTMLElement)) return false;
@@ -3542,33 +3911,96 @@ function isTextTarget(el) {
   return ['text', 'search', 'email', 'url', 'tel'].includes(type);
 }
 
-function kbKeyLabel(k) {
-  return kbMode === 'abc' && kbShift ? k.toUpperCase() : k;
-}
-
 function renderSoftKeyboard() {
   const rows = kbMode === 'abc' ? KB_LETTERS : KB_SYMBOLS;
-  const keyHTML = (k) => `<button class="kb-key ripple-host" type="button" tabindex="-1" data-k="${escapeHTML(k)}">${escapeHTML(kbKeyLabel(k))}</button>`;
+  const upper = kbMode === 'abc' && (kbShift || kbCaps);
+  const keyHTML = (k) => `<button class="kb-key ripple-host" type="button" tabindex="-1" data-k="${escapeHTML(k)}">${escapeHTML(upper ? k.toUpperCase() : k)}</button>`;
+  const modKey = (k, cls, inner, label) => `<button class="kb-key kb-key--mod ${cls} ripple-host" type="button" tabindex="-1" data-k="${k}" aria-label="${label}">${inner}</button>`;
   softKb.innerHTML = `
-    <div class="kb-top">
-      <span class="kb-brand">${icon('keyboard', 15)} Horizon Keys</span>
-      <button class="kb-hide ripple-host" type="button" tabindex="-1" data-k="hide">${icon('chevronLeft', 14)} Hide</button>
+    <div class="kb-bar">
+      <div class="kb-sugs" data-kb-sugs></div>
     </div>
     <div class="kb-rows">
       <div class="kb-row kb-row--1">${rows[0].map(keyHTML).join('')}</div>
-      <div class="kb-row kb-row--2">${kbMode === 'abc' ? `<button class="kb-key kb-key--mod ripple-host${kbShift ? ' is-active' : ''}" type="button" tabindex="-1" data-k="shift" aria-label="Shift">⇧</button>` : ''}${rows[1].map(keyHTML).join('')}<button class="kb-key kb-key--mod ripple-host" type="button" tabindex="-1" data-k="back" aria-label="Backspace">⌫</button></div>
+      <div class="kb-row kb-row--2">
+        ${kbMode === 'abc' ? modKey('shift', `kb-key--shift${upper ? ' is-active' : ''}${kbCaps ? ' is-caps' : ''}`, icon('shift', 17, 2.2), kbCaps ? 'Caps lock on' : 'Shift') : ''}
+        ${rows[1].map(keyHTML).join('')}
+        ${modKey('back', 'kb-key--back', icon('backspace', 19, 1.9), 'Backspace')}
+      </div>
       <div class="kb-row kb-row--3">
-        <button class="kb-key kb-key--mod ripple-host" type="button" tabindex="-1" data-k="mode">${kbMode === 'abc' ? '?123' : 'ABC'}</button>
+        ${modKey('mode', 'kb-key--mode', kbMode === 'abc' ? '?123' : 'ABC', 'Switch symbols')}
         ${rows[2].map(keyHTML).join('')}
-        <button class="kb-key kb-key--enter ripple-host" type="button" tabindex="-1" data-k="enter" aria-label="Enter">↵</button>
+        ${modKey('enter', 'kb-key--enter', icon('enter', 18, 2.1), 'Enter')}
       </div>
       <div class="kb-row kb-row--4">
-        <button class="kb-key kb-key--mod ripple-host" type="button" tabindex="-1" data-k="sym">.com</button>
-        <button class="kb-key kb-key--space ripple-host" type="button" tabindex="-1" data-k="space">space</button>
-        <button class="kb-key kb-key--mod ripple-host" type="button" tabindex="-1" data-k="@">@</button>
-        <button class="kb-key kb-key--mod ripple-host" type="button" tabindex="-1" data-k="hide">Done</button>
+        ${modKey('done', 'kb-key--done', icon('chevronDown', 18, 2.3), 'Close keyboard')}
+        <button class="kb-key kb-key--space ripple-host" type="button" tabindex="-1" data-k="space" aria-label="Space">space</button>
+        ${modKey('sym', 'kb-key--sym', '.com', 'Insert .com')}
+        ${modKey('@', 'kb-key--at', '@', 'At sign')}
       </div>
     </div>`;
+  kbUpdateSuggestions();
+}
+
+function kbTokenInfo() {
+  const el = kbTarget;
+  if (!el || !el.isConnected) return { token: '', start: 0, end: 0 };
+  const raw = el.value || '';
+  const pos = typeof el.selectionEnd === 'number' ? el.selectionEnd : raw.length;
+  const before = raw.slice(0, pos);
+  const m = /([A-Za-z']+)$/.exec(before);
+  if (!m) return { token: '', start: pos, end: pos };
+  return { token: m[1], start: pos - m[1].length, end: pos };
+}
+
+function kbUpdateSuggestions() {
+  const box = softKb.querySelector('[data-kb-sugs]');
+  if (!box) return;
+  const info = kbTokenInfo();
+  const sugs = info.token ? barSuggestions(info.token, 3) : [];
+  const sig = `${info.token}|${sugs.map((s) => `${s.kind}:${s.value}`).join(',')}`;
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  if (!sugs.length) {
+    const hint = !kbTarget ? '' : info.token ? (isWord(info.token) ? 'No suggestions' : 'Keep typing…') : 'Spelling and suggestions appear here';
+    box.innerHTML = `<span class="kb-sug-hint">${hint}</span>`;
+    return;
+  }
+  box.innerHTML = sugs.map((s) => `<button class="kb-sug ripple-host${s.kind === 'fix' ? ' kb-sug--fix' : ''}" type="button" tabindex="-1" data-sug="${escapeHTML(s.value)}">${s.kind === 'fix' ? `${icon('sparkle', 12)} ` : ''}${escapeHTML(s.label)}</button>`).join('');
+}
+
+function kbUpdateMods() {
+  const upper = kbMode === 'abc' && (kbShift || kbCaps);
+  softKb.querySelectorAll('.kb-key[data-k]').forEach((btn) => {
+    const k = btn.dataset.k;
+    if (kbMode === 'abc' && k.length === 1 && /[a-z]/i.test(k)) btn.textContent = upper ? k.toUpperCase() : k;
+  });
+  const shiftBtn = softKb.querySelector('[data-k="shift"]');
+  if (shiftBtn) {
+    shiftBtn.classList.toggle('is-active', upper);
+    shiftBtn.classList.toggle('is-caps', kbCaps);
+    shiftBtn.setAttribute('aria-label', kbCaps ? 'Caps lock on' : upper ? 'Shift on' : 'Shift');
+    shiftBtn.setAttribute('aria-pressed', String(upper));
+  }
+}
+
+/* Shift turns itself on at the start of a field and after . ! ? */
+function kbAutoShift() {
+  if (kbMode !== 'abc' || kbCaps || kbShift) return;
+  const el = kbTarget;
+  if (!el) return;
+  const raw = el.value || '';
+  const pos = typeof el.selectionEnd === 'number' ? el.selectionEnd : raw.length;
+  const before = raw.slice(0, pos);
+  if (before.length === 0 || /(^|[.!?]\s+|\n)\s*$/.test(before)) {
+    kbShift = true;
+    kbUpdateMods();
+  }
+}
+
+function kbAfterEdit() {
+  kbUpdateSuggestions();
+  kbAutoShift();
 }
 
 function openSoftKeyboard(target) {
@@ -3576,26 +4008,56 @@ function openSoftKeyboard(target) {
   window.clearTimeout(kbHideTimer);
   kbTarget = target;
   try { target.readOnly = true; target.setAttribute('inputmode', 'none'); } catch (_) { /* ignore */ }
-  if (!kbBuilt) { kbBuilt = true; renderSoftKeyboard(); }
+  kbShift = false;
+  kbCaps = false;
+  kbMode = 'abc';
+  kbLastShiftAt = 0;
+  renderSoftKeyboard();
+  kbAutoShift();
+  // Publish the keyboard height so modal cards can shrink and scroll above it.
+  const kbH = Math.round(softKb.getBoundingClientRect().height) || 180;
+  document.documentElement.style.setProperty('--kb-h', `${kbH}px`);
   softKb.classList.add('is-open');
   softKb.setAttribute('aria-hidden', 'false');
   document.body.classList.add('kb-open');
   if (isLaunchpadOpen()) layoutLaunchpad();
-  window.setTimeout(() => {
-    try {
-      const r = target.getBoundingClientRect();
-      const kbH = softKb.getBoundingClientRect().height || 180;
-      if (r.bottom > window.innerHeight - kbH - 12) target.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    } catch (_) { /* ignore */ }
-  }, 80);
+  // Keep the focused field above the keyboard by scrolling its own card/panel.
+  kbRevealField(target, kbH);
+  window.setTimeout(() => { if (kbTarget === target) kbRevealField(target, kbH); }, 360);
+}
+
+/** Scroll the focused field's card/panel so it sits above the soft keyboard. */
+function kbRevealField(target, kbH) {
+  try {
+    const kb = kbH || softKb.getBoundingClientRect().height || 180;
+    const limit = window.innerHeight - kb - 14;
+    const r = target.getBoundingClientRect();
+    if (r.bottom <= limit) return;
+    let sc = target.parentElement;
+    while (sc && sc !== document.body) {
+      const oy = getComputedStyle(sc).overflowY;
+      if (/(auto|scroll)/.test(oy) && sc.scrollHeight > sc.clientHeight + 2) break;
+      sc = sc.parentElement;
+    }
+    if (sc && sc !== document.body) sc.scrollTop += (r.bottom - limit) + 14;
+    else target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  } catch (_) { /* ignore */ }
 }
 
 function closeSoftKeyboard() {
   window.clearTimeout(kbHideTimer);
+  const target = kbTarget;
+  if (target && target.isConnected) {
+    // Give the field back its normal input state so it works with a hardware
+    // keyboard and can open Horizon Keys again on the next tap.
+    try { target.readOnly = false; target.removeAttribute('inputmode'); } catch (_) { /* ignore */ }
+  }
   softKb.classList.remove('is-open');
   softKb.setAttribute('aria-hidden', 'true');
   document.body.classList.remove('kb-open');
+  document.documentElement.style.removeProperty('--kb-h');
   kbTarget = null;
+  kbLastShiftAt = 0;
   if (isLaunchpadOpen()) layoutLaunchpad();
 }
 
@@ -3612,7 +4074,41 @@ function kbInsert(text) {
   const pos = Math.min(out.length, start + text.length);
   try { el.setSelectionRange(pos, pos); } catch (_) { /* ignore */ }
   el.dispatchEvent(new Event('input', { bubbles: true }));
-  if (kbMode === 'abc' && kbShift) { kbShift = false; renderSoftKeyboard(); }
+  // A single shift capitalizes one letter, then turns itself off (caps lock stays).
+  if (/[a-z]/i.test(text) && kbShift && !kbCaps) { kbShift = false; kbUpdateMods(); }
+  kbAfterEdit();
+}
+
+function kbReplaceToken(info, text) {
+  const el = kbTarget;
+  if (!el || !el.isConnected) { closeSoftKeyboard(); return; }
+  const raw = el.value || '';
+  let out = raw.slice(0, info.start) + text + raw.slice(info.end);
+  const max = el.maxLength > 0 ? el.maxLength : 100000;
+  if (out.length > max) out = out.slice(0, max);
+  el.value = out;
+  const pos = Math.min(out.length, info.start + text.length);
+  try { el.setSelectionRange(pos, pos); } catch (_) { /* ignore */ }
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  if (kbShift && !kbCaps) { kbShift = false; kbUpdateMods(); }
+  kbAfterEdit();
+}
+
+function kbAcceptSuggestion(value) {
+  if (!value) return;
+  const info = kbTokenInfo();
+  kbReplaceToken(info, value + ' ');
+}
+
+/* Space commits the current word: valid and unknown words stay as typed, typos
+   are corrected, and partial words complete to the top suggestion. */
+function kbSpace() {
+  const info = kbTokenInfo();
+  if (info.token) {
+    const pick = commitToken(info.token);
+    if (pick && pick !== info.token) { kbReplaceToken(info, pick + ' '); return; }
+  }
+  kbInsert(' ');
 }
 
 function kbBackspace() {
@@ -3626,11 +4122,22 @@ function kbBackspace() {
   el.value = raw.slice(0, from) + raw.slice(end);
   try { el.setSelectionRange(from, from); } catch (_) { /* ignore */ }
   el.dispatchEvent(new Event('input', { bubbles: true }));
+  kbAfterEdit();
 }
 
 function kbEnter() {
   const el = kbTarget;
   if (!el) return;
+  if (el.tagName === 'TEXTAREA') {
+    const raw = el.value || '';
+    const start = typeof el.selectionStart === 'number' ? el.selectionStart : raw.length;
+    const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : raw.length;
+    el.value = raw.slice(0, start) + '\n' + raw.slice(end);
+    try { el.setSelectionRange(start + 1, start + 1); } catch (_) { /* ignore */ }
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    kbAfterEdit();
+    return;
+  }
   if (el === lpSearch) {
     const first = launchpadGrid.querySelector('.lp-app');
     if (first) first.click();
@@ -3650,34 +4157,60 @@ function kbEnter() {
 }
 
 softKb.addEventListener('click', (event) => {
-  const hideKey = event.target.closest('[data-k="hide"]');
-  if (!hideKey) return;
+  const doneKey = event.target.closest('[data-k="done"]');
+  if (!doneKey) return;
   event.preventDefault();
   event.stopPropagation();
+  sfx.keyClick(false, 'mod');
   closeSoftKeyboard();
-});
-softKb.addEventListener('pointerup', (event) => {
-  if (!event.target.closest('[data-k="hide"]')) return;
-  window.clearTimeout(kbHideTimer);
-  kbHideTimer = window.setTimeout(() => { if (softKb.classList.contains('is-open')) closeSoftKeyboard(); }, 100);
 });
 softKb.addEventListener('pointerdown', (event) => {
   event.preventDefault();
+  const sug = event.target.closest('[data-sug]');
+  if (sug) {
+    sfx.keyClick(false, 'mod');
+    kbAcceptSuggestion(sug.dataset.sug);
+    return;
+  }
   const key = event.target.closest('[data-k]');
   if (!key) return;
   const k = key.dataset.k;
-  // Hide closes on click so the keyboard stays under the finger for the whole
+  // Done closes on click so the keyboard stays under the finger for the whole
   // tap; closing on pointerdown let the tap fall through to the grid behind it.
-  if (k === 'hide') return;
-  sfx.keyClick();
-  if (k === 'shift') { kbShift = !kbShift; renderSoftKeyboard(); return; }
-  if (k === 'mode') { kbMode = kbMode === 'abc' ? 'sym' : 'abc'; kbShift = false; renderSoftKeyboard(); return; }
+  if (k === 'done') return;
+  const kind = k === 'space' ? 'space' : k === 'back' ? 'back' : k === 'enter' ? 'enter' : (k === 'shift' || k === 'mode' || k === 'sym' || k === '@') ? 'mod' : 'letter';
+  sfx.keyClick(false, kind);
+  if (k === 'shift') {
+    const now = performance.now();
+    if (now - kbLastShiftAt < 330) { kbCaps = !kbCaps; kbShift = kbCaps; kbLastShiftAt = 0; }
+    else { kbLastShiftAt = now; if (kbCaps) { kbCaps = false; kbShift = false; } else kbShift = !kbShift; }
+    kbUpdateMods();
+    return;
+  }
+  if (k === 'mode') {
+    if (kbMode === 'abc') { kbMode = 'sym'; kbCaps = false; kbShift = false; }
+    else kbMode = 'abc';
+    renderSoftKeyboard();
+    kbAutoShift();
+    return;
+  }
   if (k === 'back') { kbBackspace(); return; }
   if (k === 'enter') { kbEnter(); return; }
-  if (k === 'space') { kbInsert(' '); return; }
+  if (k === 'space') { kbSpace(); return; }
   if (k === 'sym') { kbInsert('.com'); return; }
-  kbInsert(kbKeyLabel(k));
+  kbInsert(kbMode === 'abc' && (kbShift || kbCaps) ? k.toUpperCase() : k);
 });
+
+// Tap outside the keyboard (and its text field) to close it.
+document.addEventListener('pointerdown', (event) => {
+  if (!softKb.classList.contains('is-open')) return;
+  const t = event.target;
+  if (!(t instanceof Element)) return;
+  if (t.closest('#soft-keyboard')) return;
+  if (t.closest('input, textarea, [contenteditable="true"]')) return;
+  if (kbTarget && (t === kbTarget || kbTarget.contains?.(t))) return;
+  closeSoftKeyboard();
+}, true);
 
 // Route every text field through Horizon Keys instead of the system keyboard.
 document.addEventListener('focusin', (event) => {
@@ -3694,6 +4227,17 @@ document.addEventListener('focusout', (event) => {
     if (document.activeElement !== kbTarget && !softKb.contains(document.activeElement)) closeSoftKeyboard();
   }, 140);
 });
+// After Done, the field keeps focus, so a new tap on it fires no focusin.
+// Open Horizon Keys again from the pointer press instead.
+document.addEventListener('pointerdown', (event) => {
+  if (softKb.classList.contains('is-open')) return;
+  const t = event.target instanceof Element ? event.target.closest('input, textarea') : null;
+  if (!t || !isTextTarget(t) || t === lpSearch) return;
+  if (!t.closest('#app-window, #stack-editor, #control-center, #launchpad')) return;
+  window.setTimeout(() => {
+    if (!softKb.classList.contains('is-open') && document.activeElement === t) openSoftKeyboard(t);
+  }, 0);
+}, true);
 
 let wipingLocalData = false;
 
@@ -3876,15 +4420,17 @@ function handleNightChange(info) {
 night = new NightMode({
   onChange: (info) => handleNightChange(info),
   onStatus: () => {
-    if (activeApp === 'customizer') appController?.refresh?.();
+    if (activeApp === 'customizer' || activeApp === 'settings') appController?.refresh?.();
   },
+  onLight: (info) => handleAmbientLight(info),
 });
+night.setLightSensing(!!state.ui.autoBrightness);
 night.setSettings({ mode: state.night.mode, start: state.night.start, end: state.night.end });
 night.start();
 handleNightChange({ active: night.active, awake: night.awake, source: night.source });
 
 async function initCameraSensing() {
-  if (!night || state.night.mode !== 'auto' || night.wasCameraDenied()) return;
+  if (!night || (state.night.mode !== 'auto' && !state.ui.autoBrightness) || night.wasCameraDenied()) return;
   try {
     if (navigator.permissions && typeof navigator.permissions.query === 'function') {
       const status = await navigator.permissions.query({ name: 'camera' });
@@ -3902,6 +4448,11 @@ async function initCameraSensing() {
    ========================================================================== */
 function tickClocks() {
   checkDueAlerts();
+  checkAlarmDue();
+  // Close the open app and return home after 30 seconds without interaction.
+  if (activeApp && !alarmState.active && !timerFinal.ringing && !appRuntime.closing && lastAppActivityAt && performance.now() - lastAppActivityAt > APP_IDLE_CLOSE_MS) {
+    closeApp();
+  }
   const now = new Date();
   if (nightTimeEl) nightTimeEl.textContent = `${now.getHours() % 12 || 12}:${pad2(now.getMinutes())} ${now.getHours() >= 12 ? 'PM' : 'AM'}`;
   if (nightDateEl) nightDateEl.textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
@@ -3910,36 +4461,50 @@ function tickClocks() {
   const ccDate = document.getElementById('cc-datetime');
   if (ccDate) ccDate.textContent = ccDateLabel();
   // Keep the live-activity pill counting down without replaying the island morph.
-  if (!overlayOpen() && !timerFinal.active && (islandEl.dataset.mode === 'live' || islandEl.dataset.mode.includes('+live'))) {
+  if (islandEl.classList.contains('is-visible') && (islandEl.dataset.mode === 'live' || islandEl.dataset.mode.includes('+live'))) {
     const live = getLiveActivity();
     if (live) {
       if (islandLiveTitle.textContent !== live.title) islandLiveTitle.textContent = live.title;
       if (islandLiveSub.textContent !== live.sub) islandLiveSub.textContent = live.sub;
     }
   }
+  // Tick the idle clock pill once a minute.
+  if (islandIdle.classList.contains('is-current')) {
+    const label = islandClockLabel(now);
+    if (islandIdleTime.textContent !== label) islandIdleTime.textContent = label;
+  }
 }
 
-/* Real-time music visualizer bars in the Dynamic Island (Web Audio analyser). */
+/* Real-time music visualizer bars in the Dynamic Island (Web Audio analyser).
+   The rAF loop runs only while music is playing and the island music view is on
+   screen — no idle animation frames. */
 const vizBars = Array.from(islandBars.querySelectorAll('i'));
 let vizIdleDone = false;
+var vizRaf = 0; // var: renderIsland() can touch this before its declaration while the module loads
 function vizTick() {
+  vizRaf = 0;
   const st = sound.getState();
   const playing = st.playing && !st.muted;
   if (playing && islandEl.classList.contains('is-music-playing')) {
     const levels = sound.getLevels(vizBars.length);
+    const now = performance.now();
     vizBars.forEach((bar, i) => {
-      const wobble = 0.12 + 0.1 * Math.sin(performance.now() / 180 + i * 1.7);
+      const wobble = 0.12 + 0.1 * Math.sin(now / 180 + i * 1.7);
       bar.style.transform = `scaleY(${Math.max(0.1, Math.min(1, levels[i] * 1.25 + wobble)).toFixed(3)})`;
     });
     vizIdleDone = false;
+    vizRaf = window.requestAnimationFrame(vizTick);
   } else if (!vizIdleDone) {
     // Settle the bars back down so a paused or finished song never leaves them stuck.
     vizBars.forEach((bar) => { bar.style.transform = 'scaleY(0.28)'; });
     vizIdleDone = true;
   }
-  window.requestAnimationFrame(vizTick);
 }
-window.requestAnimationFrame(vizTick);
+function syncVizLoop() {
+  if (!vizRaf && sound.getState().playing && islandEl.classList.contains('is-music-playing')) {
+    vizRaf = window.requestAnimationFrame(vizTick);
+  }
+}
 
 /* ==========================================================================
    Hold the current stack anywhere to open the Stack Switcher
@@ -4007,6 +4572,7 @@ document.addEventListener('keydown', (event) => {
   const target = event.target instanceof Element ? event.target : null;
 
   if (key === 'Escape') {
+    if (alarmState.active) { stopAlarmRing(); return; }
     if (softKb.classList.contains('is-open')) { closeSoftKeyboard(); return; }
     if (isEditorOpen()) { closeStackEditor(); return; }
     if (isControlOpen()) { closeControlCenter(); return; }
@@ -4039,6 +4605,18 @@ document.addEventListener('keydown', (event) => {
    ========================================================================== */
 buildMusicStatic();
 applyUiPrefs();
+// Global guards: no browser context menu, long-press callout, or drag ghost on OS chrome.
+document.addEventListener('contextmenu', (event) => {
+  const t = event.target;
+  if (t instanceof Element && t.closest('input, textarea, [contenteditable="true"]')) return;
+  event.preventDefault();
+});
+document.addEventListener('dragstart', (event) => {
+  const t = event.target;
+  if (t instanceof Element && t.closest('input, textarea, [contenteditable="true"]')) return;
+  event.preventDefault();
+});
+syncUiControls();
 lpSearchIcon.innerHTML = icon('search', 16);
 syncPrimaryTimer();
 buildDock();

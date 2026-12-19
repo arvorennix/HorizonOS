@@ -487,10 +487,7 @@
   animation: dkRise 0.45s var(--m3-ease-emphasized-decelerate) both;
   animation-delay: calc(var(--i, 0) * 45ms);
   transition: transform 0.32s var(--m3-ease-emphasized-decelerate), background-color 0.25s var(--m3-ease-standard), box-shadow 0.3s var(--m3-ease-standard);
-}
-
-.dk-action:hover { transform: translateY(calc(-2 * var(--px))); background: var(--md-sys-color-surface-container-high); box-shadow: 0 calc(10 * var(--px)) calc(22 * var(--px)) rgba(0, 0, 0, 0.22); }
-.dk-action:active { transform: scale(0.97); }
+}.dk-action:active { transform: scale(0.97); }
 
 .dk-action__icon {
   flex: none;
@@ -505,14 +502,10 @@
 }
 
 .dk-action--primary .dk-action__icon { background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
-.dk-action:hover .dk-action__icon { transform: scale(1.07) rotate(-4deg); }
-
 .dk-action__text { display: flex; flex-direction: column; gap: 0; min-width: 0; flex: 1 1 auto; }
 .dk-action__text strong { font-size: calc(11.5 * var(--px)); font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dk-action__text small { font-size: calc(9.5 * var(--px)); font-weight: 500; color: var(--md-sys-color-on-surface-variant); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dk-action__go { flex: none; color: var(--md-sys-color-on-surface-variant); opacity: 0.55; transition: transform 0.3s var(--m3-ease-emphasized-decelerate), opacity 0.25s; }
-.dk-action:hover .dk-action__go { transform: translateX(calc(3 * var(--px))); opacity: 1; }
-
 /* --------------------------------------------------------------------------
    Activity log
    -------------------------------------------------------------------------- */

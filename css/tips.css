@@ -28,6 +28,8 @@
   justify-content: space-between;
   gap: calc(12 * var(--px));
   padding-right: calc(34 * var(--px));
+  padding-left: var(--island-space, 0px);
+  transition: padding-left 0.34s var(--m3-ease-emphasized-decelerate);
 }
 
 .tipx-head__id { display: flex; align-items: center; gap: calc(9 * var(--px)); }
@@ -133,9 +135,7 @@
   overflow: hidden;
   background: #0d1117;
 }
-.tipx-card__media img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; transform: scale(1.04); transition: transform 0.8s var(--m3-ease-emphasized-decelerate); }
-.tipx-card--current:hover .tipx-card__media img { transform: scale(1.08); }
-.tipx-card__shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, 0.28), transparent 38%, transparent 64%, rgba(0, 0, 0, 0.5)); pointer-events: none; }
+.tipx-card__media img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; transform: scale(1.04); transition: transform 0.8s var(--m3-ease-emphasized-decelerate); }.tipx-card__shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, 0.28), transparent 38%, transparent 64%, rgba(0, 0, 0, 0.5)); pointer-events: none; }
 .tipx-card__tag {
   position: absolute;
   top: calc(11 * var(--px));
@@ -223,9 +223,7 @@
   isolation: isolate;
   transform: translateY(-50%) translateX(calc(2 * var(--px)));
   transition: transform 0.42s var(--m3-ease-emphasized-decelerate), background-color 0.3s;
-}
-.tipx-tab:hover { transform: translateY(-50%) translateX(calc(-4 * var(--px))); }
-.tipx-tab.is-open { transform: translateY(-50%) translateX(calc(48 * var(--px))); opacity: 0; pointer-events: none; }
+}.tipx-tab.is-open { transform: translateY(-50%) translateX(calc(48 * var(--px))); opacity: 0; pointer-events: none; }
 .tipx-tab__icon { display: grid; place-items: center; width: calc(26 * var(--px)); height: calc(26 * var(--px)); border-radius: calc(9 * var(--px)); background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
 .tipx-tab__label { writing-mode: vertical-rl; font-size: calc(10.5 * var(--px)); font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
 .tipx-tab__count { display: grid; place-items: center; min-width: calc(20 * var(--px)); height: calc(19 * var(--px)); padding: 0 calc(5 * var(--px)); border-radius: calc(9999 * var(--px)); background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); font-family: var(--font-mono); font-size: calc(8.5 * var(--px)); font-weight: 700; }

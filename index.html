@@ -56,6 +56,13 @@
     <!-- Dynamic Island (top-left, symmetrical, morphing, live activities) -->
     <div id="dynamic-island" class="dynamic-island" data-mode="hidden" aria-hidden="true">
       <div class="island-inner" id="island-inner">
+      <div class="island-view island-view--status" id="island-status" aria-hidden="true"></div>
+
+      <div class="island-view island-view--idle" id="island-idle" aria-hidden="true">
+        <span class="island-idle__dot" aria-hidden="true"></span>
+        <span id="island-idle-time">--:--</span>
+      </div>
+
       <div class="island-view island-view--music" id="island-music" role="button" tabindex="-1" aria-label="Open now playing">
         <span class="island-music__note" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M9 18V6l10-2v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>
@@ -133,6 +140,19 @@
         <span id="timer-final-note">seconds left</span>
         <button id="timer-final-stop" class="timer-final__stop ripple-host" type="button" hidden>Stop</button>
       </footer>
+    </section>
+
+    <!-- Alarm ringing: shown by the OS when an alarm is due, even outside the Clock app -->
+    <div id="alarm-scrim" class="alarm-scrim" aria-hidden="true"></div>
+    <section id="alarm-ring" class="alarm-ring" aria-hidden="true" role="alertdialog" aria-modal="true" aria-label="Alarm ringing">
+      <span class="alarm-ring__bell" id="alarm-ring-bell" aria-hidden="true"></span>
+      <span class="alarm-ring__eyebrow">Alarm</span>
+      <strong class="alarm-ring__time" id="alarm-ring-time">7:00 AM</strong>
+      <span class="alarm-ring__label" id="alarm-ring-label">Alarm</span>
+      <div class="alarm-ring__actions">
+        <button id="alarm-snooze" class="alarm-ring__btn alarm-ring__btn--snooze ripple-host" type="button">Snooze 5 min</button>
+        <button id="alarm-stop" class="alarm-ring__btn alarm-ring__btn--stop ripple-host" type="button">Stop</button>
+      </div>
     </section>
 
     <!-- Pinned app dock (bottom-left) and rotation progress (bottom-right) -->

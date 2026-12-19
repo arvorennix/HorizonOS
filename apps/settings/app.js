@@ -89,7 +89,11 @@ export default {
 
     const toggle = (key, title, sub, checked) => switchRow('data-set-toggle', key, title, sub, checked);
 
-    const sliderCard = ({ key, title, sub, value, min, max, step, format, labels = [], iconName = '' }) => `
+    const sliderCard = ({ key, title, sub, value, min, max, step, format, labels = [], iconName = '' }) => {
+      // `value` is the display text; the slider itself needs the numeric state value.
+      const pct = format === 'percent' || format === 'scale' ? 100 : 1;
+      const numeric = Number.isFinite(Number(state.ui[key])) ? Number(state.ui[key]) : (parseFloat(String(value)) || 0) / pct;
+      return `
       <section class="cust-subcard set-slider-card">
         <div class="cust-row cust-row--top">
           <div class="cust-row__text">
@@ -98,9 +102,10 @@ export default {
           </div>
           <span class="cust-duration"><strong data-m3s-out="${key}">${escapeHTML(String(value))}</strong></span>
         </div>
-        ${m3Slider({ key, value, min, max, step, format, ariaLabel: title })}
+        ${m3Slider({ key, value: numeric, min, max, step, format, ariaLabel: title })}
         ${labels.length ? `<div class="m3s-scale">${labels.map((l) => `<span>${escapeHTML(l)}</span>`).join('')}</div>` : ''}
       </section>`;
+    };
 
     const panelAccount = () => `
       ${head('home', 'Your account', escapeHTML(owner()), 'A local profile for this display. Nothing syncs to a cloud.', 'Local only')}
@@ -176,9 +181,10 @@ export default {
             ${segmented('Color scheme', [{ id: 'dark', label: 'Dark' }, { id: 'light', label: 'Light' }], state.theme?.scheme === 'light' ? 'light' : 'dark', 'data-set-scheme')}
           </div>
           ${toggle('display-dynamic', 'Dynamic photo colors', 'Recolor cards, clock, and highlights from the active photo', !!state.theme?.dynamic)}
+          ${toggle('autoBrightness', 'Auto brightness', 'Adapt the screen to the light in the room with the camera light sensor', bool('autoBrightness', true))}
           ${toggle('fullscreen', 'Full screen', 'Hide the status bar and navigation bar around HorizonOS', fullscreen)}
         </section>
-        ${sliderCard({ key: 'brightness', title: 'Brightness', sub: 'Screen dimming overlay for this display', value: `${Math.round(brightness * 100)}%`, min: 0.3, max: 1, step: 0.05, format: 'percent', labels: ['Dim', 'Bright'], iconName: 'sun' })}
+        ${sliderCard({ key: 'brightness', title: 'Brightness', sub: 'Base brightness · auto brightness adjusts around it', value: `${Math.round(brightness * 100)}%`, min: 0.25, max: 1, step: 0.05, format: 'percent', labels: ['Dim', 'Bright'], iconName: 'sun' })}
         <section class="cust-subcard">
           <div class="cust-row">
             <div class="cust-row__text"><strong>Temperature unit</strong><small>Weather stacks, Weather app, and forecasts</small></div>
@@ -502,7 +508,7 @@ export default {
           return;
         }
         if (key === 'display-dynamic') { host.setDynamic(!state.theme?.dynamic); renderPanel(); return; }
-        const next = !bool(key, key === 'wifi' || key === 'fullscreen');
+        const next = !bool(key, key === 'wifi' || key === 'fullscreen' || key === 'autoBrightness');
         if (key === 'wifi' && next && !state.ui.wifiName) state.ui.wifiName = 'Horizon Home';
         setUi(key, next);
         renderPanel();

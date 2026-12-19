@@ -360,9 +360,7 @@
   outline: none;
   border-radius: 26%;
   background: transparent;
-  overflow: hidden;
-  isolation: isolate;
-  box-shadow: 0 calc(6 * var(--px)) calc(16 * var(--px)) rgba(0, 0, 0, 0.36);
+  overflow: visible;
   -webkit-tap-highlight-color: transparent;
   transition: transform 0.26s var(--m3-ease-emphasized-decelerate), filter 0.2s ease;
 }
@@ -371,10 +369,11 @@
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   pointer-events: none;
   user-select: none;
   -webkit-user-drag: none;
+  filter: drop-shadow(0 calc(5 * var(--px)) calc(7 * var(--px)) rgba(0, 0, 0, 0.4));
 }
 
 .wbd-quick__app:active { transform: scale(0.88); filter: brightness(1.08); }

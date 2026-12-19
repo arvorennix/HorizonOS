@@ -785,29 +785,31 @@
   flex-direction: column;
   gap: calc(10 * var(--px));
   padding: max(calc(16 * var(--px)), calc(env(safe-area-inset-top, 0) + calc(10 * var(--px)))) max(calc(24 * var(--px)), calc(env(safe-area-inset-right, 0) + calc(18 * var(--px)))) max(calc(14 * var(--px)), calc(env(safe-area-inset-bottom, 0) + calc(8 * var(--px)))) max(calc(24 * var(--px)), calc(env(safe-area-inset-left, 0) + calc(18 * var(--px))));
-  /* Material You: opaque tonal surface, no glass blur. */
+  /* Temporary launchpad backdrop: a soft tonal scrim that appears only while
+     the launchpad is open, so it is clear that you are in the launchpad. */
+  /* Solid tonal surface: no full-screen backdrop blur, so it stays smooth on tablets. */
   background:
-    radial-gradient(90% 90% at 12% 0%, color-mix(in srgb, var(--md-sys-color-primary) 16%, var(--md-sys-color-surface)) 0%, transparent 62%),
-    radial-gradient(75% 85% at 100% 100%, color-mix(in srgb, var(--md-sys-color-tertiary) 14%, var(--md-sys-color-surface)) 0%, transparent 62%),
+    radial-gradient(90% 90% at 12% 0%, color-mix(in srgb, var(--md-sys-color-primary) 20%, var(--md-sys-color-surface)) 0%, transparent 60%),
+    radial-gradient(75% 85% at 100% 100%, color-mix(in srgb, var(--md-sys-color-tertiary) 16%, var(--md-sys-color-surface)) 0%, transparent 60%),
     var(--md-sys-color-surface);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.24s var(--m3-ease-standard), visibility 0s linear 0.26s;
+  transition: opacity 0.22s var(--m3-ease-standard), visibility 0s linear 0.24s;
 }
 
 .os[data-launchpad="open"] .launchpad {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transition: opacity 0.24s var(--m3-ease-standard), visibility 0s;
+  transition: opacity 0.2s var(--m3-ease-standard), visibility 0s;
 }
-/* Keep the panel on screen while apps fly back to the dock, then fade it out. */
+/* Stay on screen while the apps animate out, then fade the backdrop away. */
 .os[data-launchpad="closing"] .launchpad {
   opacity: 1;
   visibility: visible;
   pointer-events: none;
-  transition: opacity 0.24s var(--m3-ease-standard), visibility 0s;
+  transition: opacity 0.32s var(--m3-ease-standard), visibility 0s linear 0.36s;
 }
 
 .lp-head {
@@ -855,16 +857,20 @@
   white-space: nowrap;
 }
 
+/* Launchpad grid: always 5 columns x 4 rows. The script only sizes the icons
+   to fit the cells, so the layout never reflows. Return is always last. */
 .lp-grid {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: hidden;
+  width: var(--lp-grid-w, 100%);
+  margin-inline: auto;
+  overflow: visible;
   touch-action: manipulation;
   display: grid;
-  grid-template-columns: repeat(var(--lp-cols, 8), minmax(0, 1fr));
-  grid-template-rows: repeat(var(--lp-rows, 3), max-content);
+  grid-template-columns: repeat(var(--lp-cols, 5), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--lp-rows, 4), minmax(0, 1fr));
   gap: var(--lp-gap-y, 6px) var(--lp-gap-x, 8px);
-  align-content: space-between;
+  align-content: stretch;
 }
 
 .lp-app {
@@ -873,12 +879,14 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: max(2px, calc(3 * var(--px)));
   min-width: 0;
+  min-height: 0;
   padding: 0;
-  overflow: hidden;
+  overflow: visible;
   isolation: isolate;
   color: var(--md-sys-color-on-surface);
-  will-change: transform, opacity, filter;
+  transform-origin: 50% 100%;
 }
 
 .lp-app__icon {
@@ -887,39 +895,58 @@
   flex: none;
   width: var(--lp-icon, 72px);
   height: var(--lp-icon, 72px);
-  border-radius: 24%;
-  overflow: hidden;
-  background: transparent;
 }
 
 .lp-app__icon img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+  display: block;
   pointer-events: none;
-  transform: scale(var(--icon-crop, 1.17));
-  transform-origin: 50% 50%;
 }
 
 .lp-app__label {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: max(2px, calc(3 * var(--px)));
   max-width: 100%;
+  min-width: 0;
   font-size: max(10px, calc(11 * var(--px)));
   line-height: 1.18;
   white-space: nowrap;
+}
+
+.lp-app__name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Pinned apps show a small pin to the left of the name, never a dot on the icon. */
 .lp-app__pin {
-  position: absolute;
-  top: 3%;
-  right: 3%;
-  width: max(7px, calc(8 * var(--px)));
-  height: max(7px, calc(8 * var(--px)));
-  border-radius: 50%;
-  background: var(--md-sys-color-primary);
-  box-shadow: 0 0 0 max(1.5px, calc(2 * var(--px))) rgba(255, 255, 255, 0.9), 0 calc(1 * var(--px)) calc(4 * var(--px)) rgba(0, 0, 0, 0.4);
+  flex: none;
+  width: 0.9em;
+  height: 0.9em;
+  display: block;
+  color: var(--md-sys-color-primary);
+  transform-origin: 50% 80%;
 }
+.lp-app__pin path { fill: currentColor; }
+.lp-app__pin.is-new { animation: lpPinIn 0.48s cubic-bezier(0.22, 1.4, 0.36, 1) both; }
+.lp-app__pin.is-leaving { animation: lpPinOut 0.2s cubic-bezier(0.5, 0, 0.75, 0.4) both; }
+@keyframes lpPinIn {
+  0% { opacity: 0; transform: scale(0.2) rotate(-70deg); }
+  60% { opacity: 1; transform: scale(1.3) rotate(14deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+@keyframes lpPinOut {
+  0% { opacity: 1; transform: scale(1) rotate(0deg); }
+  100% { opacity: 0; transform: scale(0.2) rotate(70deg); }
+}
+.lp-grid.is-tight .lp-app__label { display: none; }
+.lp-app.is-lifted { opacity: 0.3; transition: opacity 0.2s var(--m3-ease-standard); }
 
 /* --------------------------------------------------------------------------
    Shared app runtime: backdrop, splash, window, swipe-up close
@@ -998,14 +1025,12 @@
 
 #app-splash-icon-wrap {
   flex: none;
-  border-radius: 24%;
-  overflow: hidden;
   background: transparent;
-  box-shadow: 0 calc(18 * var(--px)) calc(44 * var(--px)) rgba(0, 0, 0, 0.42), 0 0 0 calc(1 * var(--px)) rgba(255, 255, 255, 0.1);
+  filter: drop-shadow(0 calc(14 * var(--px)) calc(18 * var(--px)) rgba(0, 0, 0, 0.42));
   will-change: transform;
 }
 
-#app-splash-icon-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; transform: scale(var(--icon-crop, 1.17)); }
+#app-splash-icon-wrap img { width: 100%; height: 100%; object-fit: contain; display: block; }
 
 .app-splash strong {
   font-size: calc(22 * var(--px));
@@ -1070,7 +1095,6 @@
 
 .app-home-pill.is-active { opacity: 1; pointer-events: auto; }
 .app-stage.is-stuck .app-home-pill { opacity: 0.85; pointer-events: auto; }
-.app-home-pill:hover span,
 .app-home-pill.is-active:active span { transform: scaleX(1.08); }
 
 .app-stage[data-app="camera"] .app-home-pill span,
@@ -1128,17 +1152,19 @@
   justify-content: space-between;
   gap: calc(12 * var(--px));
   min-height: calc(46 * var(--px));
+  /* Leave room for the Dynamic Island when it is on screen. */
+  padding-left: var(--island-space, 0px);
+  transition: padding-left 0.34s var(--m3-ease-emphasized-decelerate);
 }
 
 .appbar__id { display: flex; align-items: center; gap: calc(10 * var(--px)); min-width: 0; }
 
 .appbar__icon {
-  width: calc(40 * var(--px));
-  height: calc(40 * var(--px));
-  border-radius: calc(12 * var(--px));
+  width: calc(42 * var(--px));
+  height: calc(42 * var(--px));
   flex: none;
-  object-fit: cover;
-  box-shadow: 0 calc(4 * var(--px)) calc(12 * var(--px)) rgba(0, 0, 0, 0.26);
+  object-fit: contain;
+  filter: drop-shadow(0 calc(3 * var(--px)) calc(5 * var(--px)) rgba(0, 0, 0, 0.3));
 }
 
 .appbar__titles { min-width: 0; }
@@ -1444,7 +1470,8 @@
   flex-direction: column;
   align-items: center;
   gap: calc(12 * var(--px));
-  padding: max(calc(18 * var(--px)), calc(env(safe-area-inset-top, 0) + calc(12 * var(--px)))) calc(12 * var(--px)) max(calc(14 * var(--px)), calc(env(safe-area-inset-bottom, 0) + calc(10 * var(--px)))) max(calc(12 * var(--px)), calc(env(safe-area-inset-left, 0) + calc(8 * var(--px))));
+  padding: calc(var(--island-top, 0px) + max(calc(18 * var(--px)), calc(env(safe-area-inset-top, 0) + calc(12 * var(--px))))) calc(12 * var(--px)) max(calc(14 * var(--px)), calc(env(safe-area-inset-bottom, 0) + calc(10 * var(--px)))) max(calc(12 * var(--px)), calc(env(safe-area-inset-left, 0) + calc(8 * var(--px))));
+  transition: padding-top 0.34s var(--m3-ease-emphasized-decelerate);
   background: color-mix(in srgb, var(--md-sys-color-surface-container-low) 82%, transparent);
   border-right: calc(1 * var(--px)) solid color-mix(in srgb, var(--md-sys-color-outline-variant) 40%, transparent);
   min-height: 0;
@@ -1460,11 +1487,10 @@
 }
 
 .cust-brand img {
-  width: calc(58 * var(--px));
-  height: calc(58 * var(--px));
-  border-radius: calc(17 * var(--px));
-  object-fit: cover;
-  box-shadow: 0 calc(10 * var(--px)) calc(22 * var(--px)) rgba(0, 0, 0, 0.32);
+  width: calc(60 * var(--px));
+  height: calc(60 * var(--px));
+  object-fit: contain;
+  filter: drop-shadow(0 calc(8 * var(--px)) calc(9 * var(--px)) rgba(0, 0, 0, 0.34));
 }
 
 .cust-brand strong { font-size: calc(16 * var(--px)); font-weight: 700; letter-spacing: -0.02em; }
@@ -1542,8 +1568,9 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
-  padding: max(calc(16 * var(--px)), calc(env(safe-area-inset-top, 0) + calc(10 * var(--px)))) max(calc(20 * var(--px)), calc(env(safe-area-inset-right, 0) + calc(16 * var(--px)))) max(calc(38 * var(--px)), calc(env(safe-area-inset-bottom, 0) + calc(30 * var(--px)))) calc(20 * var(--px));
+  padding: calc(var(--island-top, 0px) + max(calc(16 * var(--px)), calc(env(safe-area-inset-top, 0) + calc(10 * var(--px))))) max(calc(20 * var(--px)), calc(env(safe-area-inset-right, 0) + calc(16 * var(--px)))) max(calc(38 * var(--px)), calc(env(safe-area-inset-bottom, 0) + calc(30 * var(--px)))) calc(20 * var(--px));
   min-width: 0;
+  transition: padding-top 0.34s var(--m3-ease-emphasized-decelerate);
 }
 
 .cust-main.is-enter > * { animation: custEnter 0.42s cubic-bezier(0.05, 0.7, 0.1, 1) both; }
@@ -1833,7 +1860,7 @@
 
 .app-page--weather .appbar__titles h1 { color: #fff; }
 .app-page--weather .appbar__titles p { color: rgba(255, 255, 255, 0.74); }
-.app-page--weather .appbar__icon { box-shadow: 0 calc(6 * var(--px)) calc(16 * var(--px)) rgba(0, 0, 0, 0.34), inset 0 0 0 calc(1 * var(--px)) rgba(255, 255, 255, 0.16); }
+.app-page--weather .appbar__icon { filter: drop-shadow(0 calc(4 * var(--px)) calc(7 * var(--px)) rgba(0, 0, 0, 0.42)); }
 
 .wapp-body {
   flex: 1 1 auto;
@@ -2307,10 +2334,7 @@
   isolation: isolate;
   animation: viewIn 0.4s var(--m3-ease-emphasized-decelerate) both;
   transition: transform 0.35s var(--m3-ease-emphasized-decelerate), box-shadow 0.3s var(--m3-ease-standard);
-}
-
-.photos-tile:hover { transform: translateY(calc(-2 * var(--px))); box-shadow: var(--md-sys-elevation-2); }
-.photos-tile:active { transform: scale(0.975); }
+}.photos-tile:active { transform: scale(0.975); }
 .photos-tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 .photos-tile__shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, 0.06) 0%, rgba(0, 0, 0, 0) 42%, rgba(0, 0, 0, 0.64) 100%); pointer-events: none; }
 .photos-tile__name { position: absolute; left: calc(9 * var(--px)); right: calc(9 * var(--px)); bottom: calc(7 * var(--px)); font-size: calc(10.5 * var(--px)); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 calc(1 * var(--px)) calc(8 * var(--px)) rgba(0, 0, 0, 0.55); }
@@ -2634,7 +2658,7 @@
 .wb-quick { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 1.2cqw; margin-top: 0.4cqw; }
 .wb-quick__app { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.4cqw; min-width: 0; min-height: 0; padding: 0.5cqw; border-radius: 2.6cqw; background: rgba(255, 255, 255, 0.14); color: #fff; font-size: 3cqw; font-weight: 600; line-height: 1.15; overflow: hidden; isolation: isolate; transition: transform 0.3s var(--m3-ease-emphasized-decelerate), background-color 0.2s; }
 .wb-quick__app:active { transform: scale(0.94); background: rgba(255, 255, 255, 0.24); }
-.wb-quick__app img { flex: none; width: 7.2cqw; height: 7.2cqw; border-radius: 1.9cqw; object-fit: cover; }
+.wb-quick__app img { flex: none; width: 7.6cqw; height: 7.6cqw; object-fit: contain; filter: drop-shadow(0 0.6cqw 1cqw rgba(0, 0, 0, 0.3)); }
 .wb-quick__app span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .wb-cal__date { font-size: 6cqw; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
@@ -2753,11 +2777,7 @@
 .stack-slab small { font-family: var(--font-mono); font-size: calc(8.5 * var(--px)); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--md-sys-color-on-surface-variant); }
 .stack-slab--1 { top: 47%; transform: translate(-50%, -50%); z-index: 3; background: var(--md-sys-color-surface-container-highest); }
 .stack-slab--2 { top: 31%; transform: translate(-50%, -50%) scale(0.92); z-index: 2; background: var(--md-sys-color-surface-container-high); opacity: 0.92; }
-.stack-slab--3 { top: 15%; transform: translate(-50%, -50%) scale(0.84); z-index: 1; background: var(--md-sys-color-surface-container); opacity: 0.78; }
-.stack-preview:hover .stack-slab--1 { transform: translate(-50%, -56%) scale(1.02); }
-.stack-preview:hover .stack-slab--2 { transform: translate(-50%, -36%) scale(0.92); }
-.stack-preview:hover .stack-slab--3 { transform: translate(-50%, -16%) scale(0.84); }
-.stack-info { flex: 1.15; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: calc(7 * var(--px)); padding: calc(15 * var(--px)) calc(17 * var(--px)); }
+.stack-slab--3 { top: 15%; transform: translate(-50%, -50%) scale(0.84); z-index: 1; background: var(--md-sys-color-surface-container); opacity: 0.78; }.stack-info { flex: 1.15; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: calc(7 * var(--px)); padding: calc(15 * var(--px)) calc(17 * var(--px)); }
 .stack-eyebrow { display: inline-flex; align-items: center; gap: calc(5 * var(--px)); font-size: calc(10 * var(--px)); font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--md-sys-color-primary); }
 .stack-info h2 { font-size: calc(19 * var(--px)); font-weight: 700; letter-spacing: -0.022em; line-height: 1.18; }
 .stack-info p { font-size: calc(11.5 * var(--px)); font-weight: 500; line-height: 1.45; color: var(--md-sys-color-on-surface-variant); }

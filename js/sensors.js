@@ -200,9 +200,11 @@ const CAMERA_DENIED_KEY = 'horizonos-camera-denied';
 const validTime = (value, fallback) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(value || '')) ? String(value) : fallback);
 
 export class NightMode {
-  constructor({ onChange = null, onStatus = null } = {}) {
+  constructor({ onChange = null, onStatus = null, onLight = null } = {}) {
     this.onChange = typeof onChange === 'function' ? onChange : () => {};
     this.onStatus = typeof onStatus === 'function' ? onStatus : () => {};
+    this.onLight = typeof onLight === 'function' ? onLight : null;
+    this.lightSensing = false;
 
     this.mode = 'auto'; // 'auto' | 'on' | 'off'
     this.startTime = '21:00';
@@ -240,8 +242,18 @@ export class NightMode {
     if (mode === 'auto' || mode === 'on' || mode === 'off') this.mode = mode;
     if (start !== undefined) this.startTime = validTime(start, this.startTime);
     if (end !== undefined) this.endTime = validTime(end, this.endTime);
-    // Night mode Off releases the camera so the light sensor does not stay live.
-    if (this.mode === 'off' && (this.stream || this.video || this.sampleTimer)) {
+    // Night mode Off releases the camera unless auto brightness still needs the light sensor.
+    if (this.mode === 'off' && !this.lightSensing && (this.stream || this.video || this.sampleTimer)) {
+      this._stopCamera();
+      this._status();
+    }
+    this._evaluate('settings');
+  }
+
+  /** Auto brightness keeps the light sensor (camera) on even when night mode is Off. */
+  setLightSensing(on) {
+    this.lightSensing = !!on;
+    if (this.mode === 'off' && !this.lightSensing && (this.stream || this.video || this.sampleTimer)) {
       this._stopCamera();
       this._status();
     }
@@ -482,6 +494,9 @@ export class NightMode {
     this.prevLuma = lum;
     this.lastLuma = Math.round(luma);
     this.lastMotion = Math.round(motion * 10) / 10;
+    if (this.lightSensing && this.onLight) {
+      try { this.onLight({ luma, motion, dark: this.cameraDark }); } catch (_) { /* ignore */ }
+    }
     const first = !this.cameraReady;
     this.cameraReady = true;
 
