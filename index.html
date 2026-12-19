@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en" data-scheme="dark" data-theme="sage" data-night-dim="false">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0c110c">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="HorizonOS V1 — a Material 3 smart display with ambient faces, live weather, today's news, a photo frame, a launchpad, local apps, and a Dynamic Island.">
+
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="HorizonOS">
+  <meta name="format-detection" content="telephone=no">
+
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+
+  <link rel="stylesheet" href="css/m3-tokens.css">
+  <link rel="stylesheet" href="css/glass-m3.css">
+  <link rel="stylesheet" href="css/faces.css">
+  <link rel="stylesheet" href="css/apps.css">
+  <title>HorizonOS — Smart Display</title>
+</head>
+<body>
+  <div id="app" class="os" data-face="home" data-launchpad="closed" data-app="closed" data-music="closed" data-frame="closed" data-night="false" data-night-awake="false">
+
+    <!-- Material You tonal ambient background -->
+    <div class="ambient" aria-hidden="true">
+      <span class="ambient__blob ambient__blob--a"></span>
+      <span class="ambient__blob ambient__blob--b"></span>
+      <span class="ambient__grain"></span>
+    </div>
+
+    <!-- Face stage -->
+    <main id="stage" class="stage" aria-label="HorizonOS faces">
+      <div id="faces-viewport" class="faces-viewport"></div>
+    </main>
+
+    <!-- Dynamic Island (top-left, symmetrical, morphing) -->
+    <div id="dynamic-island" class="dynamic-island" data-mode="hidden" aria-hidden="true">
+      <div class="island-view island-view--music" id="island-music" role="button" tabindex="-1" aria-label="Open now playing">
+        <span class="island-music__note" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M9 18V6l10-2v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>
+        </span>
+        <span class="island-music__bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      </div>
+
+      <div class="island-view island-view--prompt" id="island-ask" aria-hidden="true">
+        <span class="island-badge island-faceglyph" id="island-face-glyph" aria-hidden="true"></span>
+        <div class="island-text">
+          <span class="island-name" id="island-face-name">Home</span>
+          <span class="island-q">Lock to this face?</span>
+        </div>
+        <button id="island-lock" class="island-action island-action--check ripple-host" type="button" aria-label="Lock screen to this face">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.4 4.5L19 7"/></svg>
+        </button>
+      </div>
+
+      <div class="island-view island-view--locked" id="island-locked" aria-hidden="true" role="button" tabindex="-1" aria-label="Locked face. Tap to unlock.">
+        <span class="island-badge island-lockicon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="3.2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>
+        </span>
+        <div class="island-text">
+          <span class="island-name" id="island-locked-label">Home</span>
+          <span class="island-q" id="island-locked-state">Locked</span>
+        </div>
+      </div>
+
+      <div class="island-view island-view--unlock" id="island-unlock" aria-hidden="true">
+        <span class="island-badge island-lockicon island-lockicon--warm" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="3.2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>
+        </span>
+        <div class="island-text">
+          <span class="island-name" id="island-unlock-label">Home</span>
+          <span class="island-q">Tap X to unlock</span>
+        </div>
+        <button id="island-unlock-btn" class="island-action island-action--x ripple-host" type="button" aria-label="Unlock face">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="island-view island-view--lockonly" id="island-lockonly" aria-hidden="true" role="button" tabindex="-1" aria-label="Face is locked. Tap to unlock.">
+        <span class="island-badge island-lockicon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="3.2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>
+        </span>
+      </div>
+    </div>
+
+    <!-- Rotation progress dock (hold for faces, swipe up for launchpad) -->
+    <nav id="rotation-dock" class="rotation-dock glass-pill" aria-label="Face rotation progress. Hold for faces, swipe up for the launchpad."></nav>
+
+    <!-- Face Manager overlay -->
+    <section id="face-manager" class="face-manager" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Faces">
+      <div class="fm-head">
+        <span class="fm-eyebrow">Faces</span>
+        <h2 class="fm-name" id="fm-name">Home</h2>
+      </div>
+      <div class="fm-stage" id="fm-stage">
+        <div class="fm-track" id="fm-track"></div>
+        <button id="fm-delete" class="fm-delete ripple-host" type="button">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 7h15M9.5 7V4.8h5V7M6.8 7l.8 12.1a1.8 1.8 0 0 0 1.8 1.7h5.2a1.8 1.8 0 0 0 1.8-1.7L17.2 7"/><path d="M10 11v6M14 11v6"/></svg>
+          <span>Delete face</span>
+        </button>
+      </div>
+      <div id="fm-types" class="fm-types" role="group" aria-label="Face style"></div>
+      <div class="fm-bottom">
+        <div class="fm-controls">
+          <button id="fm-done" class="fm-round ripple-host" type="button" aria-label="Done">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.4 4.5L19 7"/></svg>
+          </button>
+          <button id="fm-customize" class="fm-pill ripple-host" type="button">Customize</button>
+          <button id="fm-add" class="fm-round ripple-host" type="button" aria-label="Add faces" aria-expanded="false">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+        <div id="fm-add-panel" class="fm-add-panel" aria-hidden="true">
+          <div class="fm-add-card glass-card" role="dialog" aria-modal="false" aria-label="Add faces">
+            <div class="fm-add-head">
+              <div><strong>Add faces</strong><span>Tap to add or remove a face</span></div>
+              <span class="fm-add-count" id="fm-add-count">0 / 10</span>
+            </div>
+            <div id="fm-add-list" class="fm-add-list hide-scrollbar"></div>
+            <p class="fm-add-limit" id="fm-add-limit" aria-live="polite"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Launchpad: swipe up on the progress dock -->
+    <section id="launchpad" class="launchpad" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Launchpad">
+      <div class="lp-head">
+        <div class="lp-head__titles">
+          <span class="lp-eyebrow">HorizonOS</span>
+          <h2>All apps</h2>
+        </div>
+        <div class="lp-head__right">
+          <span class="lp-clock" id="lp-clock" aria-hidden="true">--:--</span>
+          <button id="lp-close" class="lp-close ripple-host" type="button" aria-label="Close launchpad">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="launchpad-grid" class="lp-grid hide-scrollbar"></div>
+      <p class="lp-hint">Swipe down to close</p>
+    </section>
+
+    <!-- Shared app stage: splash, window, swipe-up close -->
+    <div id="app-stage" class="app-stage" aria-hidden="true">
+      <div id="app-surface" class="app-surface">
+        <div id="app-backdrop" class="app-backdrop" aria-hidden="true"></div>
+        <section id="app-window" class="app-window" aria-hidden="true" tabindex="-1"></section>
+        <div id="app-splash" class="app-splash" aria-hidden="true">
+          <div class="app-splash__icon" id="app-splash-icon-wrap"><img id="app-splash-icon" alt=""></div>
+          <strong id="app-splash-name"></strong>
+          <small id="app-splash-note"></small>
+        </div>
+      </div>
+      <button id="app-home-pill" class="app-home-pill" type="button" aria-label="Swipe up to close the app"><span></span></button>
+    </div>
+
+    <!-- Music full-screen player (expanded Dynamic Island) -->
+    <section id="music-overlay" class="music-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Now playing" tabindex="-1">
+      <div class="music-bg" aria-hidden="true"><img id="music-bg-img" alt="" decoding="async"><span class="music-bg__tint"></span></div>
+      <div class="music-ui">
+        <div class="music-art">
+          <img id="music-cover" alt="" decoding="async" draggable="false">
+        </div>
+        <div class="music-side">
+          <div class="music-top-actions">
+            <button id="music-mute" class="music-icon-btn ripple-host" type="button" aria-label="Mute"></button>
+            <button id="music-library-btn" class="music-icon-btn ripple-host" type="button" aria-label="Choose soundscape"></button>
+          </div>
+          <div class="music-meta">
+            <h2 id="music-title">Weightless Drift</h2>
+            <p id="music-artist">Horizon Soundscapes</p>
+          </div>
+          <div class="music-controls">
+            <button class="music-ctrl ripple-host" type="button" data-music-action="prev" aria-label="Previous soundscape"></button>
+            <button id="music-play" class="music-ctrl music-ctrl--play ripple-host" type="button" data-music-action="toggle" aria-label="Play"></button>
+            <button class="music-ctrl ripple-host" type="button" data-music-action="next" aria-label="Next soundscape"></button>
+          </div>
+          <div class="music-progress">
+            <div id="music-slider" class="music-slider" role="slider" tabindex="0" aria-label="Seek soundscape" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <span class="music-slider__track"><span class="music-slider__fill" id="music-fill"></span><span class="music-slider__knob" id="music-knob"></span></span>
+            </div>
+            <div class="music-times"><span id="music-elapsed">0:00</span><span id="music-remaining">-0:00</span></div>
+          </div>
+          <div id="music-library" class="music-library hide-scrollbar" aria-hidden="true"></div>
+        </div>
+      </div>
+      <button id="music-close" class="music-handle ripple-host" type="button" aria-label="Minimize player"><span></span></button>
+    </section>
+
+    <!-- Picture Frame mode -->
+    <section id="picture-frame" class="picture-frame" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Picture frame">
+      <div class="pf-stage">
+        <div class="pf-layer" data-pf-layer="0"><img alt="" draggable="false" decoding="async"></div>
+        <div class="pf-layer" data-pf-layer="1"><img alt="" draggable="false" decoding="async"></div>
+        <div class="pf-shade" aria-hidden="true"></div>
+      </div>
+      <div class="pf-clock" aria-label="Current time"><span id="pf-time">4:06</span><small id="pf-ampm">PM</small></div>
+      <button id="pf-exit" class="pf-exit ripple-host" type="button" aria-label="Exit picture frame">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <div class="pf-date" id="pf-date"></div>
+    </section>
+
+    <!-- Night mode veil -->
+    <div id="night-veil" class="night-veil" aria-hidden="true">
+      <div class="night-veil__dim" aria-hidden="true"></div>
+      <div class="night-clock">
+        <span class="night-clock__time" id="night-clock-time">10:42</span>
+        <span class="night-clock__date" id="night-clock-date">Friday, December 18</span>
+        <span class="night-clock__hint" id="night-clock-hint">Night mode · move or tap to brighten</span>
+      </div>
+    </div>
+
+    <!-- Hidden photo picker shared by apps -->
+    <input id="photo-input" type="file" accept="image/*" multiple hidden>
+
+    <noscript>
+      <div class="noscript-note">HorizonOS needs JavaScript enabled to display its ambient faces.</div>
+    </noscript>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

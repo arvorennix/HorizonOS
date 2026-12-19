@@ -1,0 +1,327 @@
+/* ==========================================================================
+   HorizonOS V1 — Material 3 Design Tokens, Fallback Palettes & Reset
+   Palette values are replaced live by js/theme-engine.js on <html>.
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* Global UI scale (set by js/app.js) — every px value is multiplied by --px */
+  --ui-scale: 1;
+  --px: calc(1px * var(--ui-scale));
+
+  /* Typography */
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+
+  --md-sys-typescale-display-large-size: clamp(4.5rem, 11vw, 8.5rem);
+  --md-sys-typescale-display-large-weight: 500;
+  --md-sys-typescale-display-large-tracking: -0.03em;
+  --md-sys-typescale-headline-large-size: clamp(1.6rem, 3.2vw, 2.4rem);
+  --md-sys-typescale-title-large-size: clamp(1.1rem, 1.7vw, 1.45rem);
+  --md-sys-typescale-title-medium-size: 1rem;
+  --md-sys-typescale-label-large-size: 0.9375rem;
+  --md-sys-typescale-label-medium-size: 0.8125rem;
+  --md-sys-typescale-label-small-size: 0.6875rem;
+
+  /* Shape scale (M3) */
+  --m3-shape-xs: calc(4 * var(--px));
+  --m3-shape-sm: calc(8 * var(--px));
+  --m3-shape-md: calc(12 * var(--px));
+  --m3-shape-lg: calc(16 * var(--px));
+  --m3-shape-xl: calc(28 * var(--px));
+  --m3-shape-full: calc(9999 * var(--px));
+  --m3-radius-btn: calc(16 * var(--px));
+  --m3-radius-tile: calc(22 * var(--px));
+  --m3-radius-tile-on: calc(34 * var(--px));
+
+  /* Motion (M3) */
+  --m3-ease-standard: cubic-bezier(0.2, 0.0, 0, 1.0);
+  --m3-ease-standard-decelerate: cubic-bezier(0.0, 0.0, 0.0, 1.0);
+  --m3-ease-standard-accelerate: cubic-bezier(0.3, 0.0, 1.0, 1.0);
+  --m3-ease-emphasized: cubic-bezier(0.2, 0.0, 0, 1.0);
+  --m3-ease-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1.0);
+  --m3-ease-emphasized-accelerate: cubic-bezier(0.3, 0.0, 0.8, 0.15);
+  --m3-dur-short1: 50ms;
+  --m3-dur-short2: 100ms;
+  --m3-dur-short3: 150ms;
+  --m3-dur-short4: 200ms;
+  --m3-dur-medium1: 250ms;
+  --m3-dur-medium2: 300ms;
+  --m3-dur-medium3: 350ms;
+  --m3-dur-medium4: 400ms;
+  --m3-dur-long1: 450ms;
+  --m3-dur-long2: 500ms;
+  --m3-dur-long3: 550ms;
+  --m3-dur-long4: 600ms;
+  --m3-dur-enter: 700ms;
+
+  /* State layer opacities (M3) */
+  --m3-state-hover: 0.08;
+  --m3-state-focus: 0.10;
+  --m3-state-pressed: 0.10;
+  --m3-state-dragged: 0.16;
+
+  /* Layout */
+  --pad-left: max(clamp(calc(22 * var(--px)), 3.4vw, calc(54 * var(--px))), calc(env(safe-area-inset-left, 0) + calc(18 * var(--px))));
+  --pad-right: max(clamp(calc(22 * var(--px)), 3.4vw, calc(54 * var(--px))), calc(env(safe-area-inset-right, 0) + calc(18 * var(--px))));
+  --pad-top: max(calc(58 * var(--px)), calc(env(safe-area-inset-top, 0) + calc(50 * var(--px))));
+  --pad-bottom: max(calc(54 * var(--px)), calc(env(safe-area-inset-bottom, 0) + calc(46 * var(--px))));
+
+  /* M3 elevation */
+  --md-sys-elevation-1: 0 calc(1 * var(--px)) calc(2 * var(--px)) rgba(0, 0, 0, 0.3), 0 calc(1 * var(--px)) calc(3 * var(--px)) calc(1 * var(--px)) rgba(0, 0, 0, 0.15);
+  --md-sys-elevation-2: 0 calc(1 * var(--px)) calc(2 * var(--px)) rgba(0, 0, 0, 0.3), 0 calc(2 * var(--px)) calc(6 * var(--px)) calc(2 * var(--px)) rgba(0, 0, 0, 0.15);
+  --md-sys-elevation-3: 0 calc(4 * var(--px)) calc(8 * var(--px)) calc(3 * var(--px)) rgba(0, 0, 0, 0.15), 0 calc(1 * var(--px)) calc(3 * var(--px)) rgba(0, 0, 0, 0.3);
+  --md-sys-elevation-4: 0 calc(6 * var(--px)) calc(10 * var(--px)) calc(4 * var(--px)) rgba(0, 0, 0, 0.15), 0 calc(2 * var(--px)) calc(3 * var(--px)) rgba(0, 0, 0, 0.3);
+
+  /* ------------------------------------------------------------------
+     Fallback M3 dark palette (Sage & Moss tonal seed)
+     Live values are written by theme-engine.js.
+     ------------------------------------------------------------------ */
+  --md-sys-color-background: #0d130c;
+  --md-sys-color-on-background: #dfe5da;
+  --md-sys-color-surface: #0d130c;
+  --md-sys-color-on-surface: #dfe5da;
+  --md-sys-color-surface-variant: #404a3d;
+  --md-sys-color-on-surface-variant: #bfc9b9;
+  --md-sys-color-surface-dim: #090f08;
+  --md-sys-color-surface-bright: #333a31;
+  --md-sys-color-surface-container-lowest: #070d07;
+  --md-sys-color-surface-container-low: #151b14;
+  --md-sys-color-surface-container: #192017;
+  --md-sys-color-surface-container-high: #242b21;
+  --md-sys-color-surface-container-highest: #2e362b;
+  --md-sys-color-surface-tint: #9fd492;
+  --md-sys-color-inverse-surface: #dfe5da;
+  --md-sys-color-inverse-on-surface: #2a3128;
+  --md-sys-color-inverse-primary: #356a2b;
+
+  --md-sys-color-primary: #9fd492;
+  --md-sys-color-on-primary: #0f3a06;
+  --md-sys-color-primary-container: #2f5f26;
+  --md-sys-color-on-primary-container: #b9efac;
+  --md-sys-color-secondary: #bccbb0;
+  --md-sys-color-on-secondary: #273423;
+  --md-sys-color-secondary-container: #33422e;
+  --md-sys-color-on-secondary-container: #d6e5c9;
+  --md-sys-color-tertiary: #a0cfca;
+  --md-sys-color-on-tertiary: #063734;
+  --md-sys-color-tertiary-container: #274b48;
+  --md-sys-color-on-tertiary-container: #bcebe6;
+  --md-sys-color-error: #ffb4ab;
+  --md-sys-color-on-error: #690005;
+  --md-sys-color-error-container: #93000a;
+  --md-sys-color-on-error-container: #ffdad6;
+
+  --md-sys-color-outline: #8a9384;
+  --md-sys-color-outline-variant: #414a3d;
+  --md-sys-color-scrim: #000000;
+  --md-sys-color-shadow: #000000;
+
+  --md-extended-color-scrim-soft: color-mix(in srgb, var(--md-sys-color-scrim) 36%, transparent);
+  --md-extended-color-scrim-strong: color-mix(in srgb, var(--md-sys-color-scrim) 62%, transparent);
+  --md-extended-transition-surface: var(--md-sys-color-surface-container-low);
+}
+
+/* Fallback M3 light palette (Sage & Moss tonal seed) */
+:root[data-scheme="light"] {
+  color-scheme: light;
+  --md-sys-color-background: #f7fbf0;
+  --md-sys-color-on-background: #191d16;
+  --md-sys-color-surface: #f7fbf0;
+  --md-sys-color-on-surface: #191d16;
+  --md-sys-color-surface-variant: #dfe4d7;
+  --md-sys-color-on-surface-variant: #43483f;
+  --md-sys-color-surface-dim: #d7dbd1;
+  --md-sys-color-surface-bright: #f7fbf0;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #f1f5eb;
+  --md-sys-color-surface-container: #ebefe5;
+  --md-sys-color-surface-container-high: #e5e9df;
+  --md-sys-color-surface-container-highest: #dfe4d9;
+  --md-sys-color-surface-tint: #356a2b;
+  --md-sys-color-inverse-surface: #2e322b;
+  --md-sys-color-inverse-on-surface: #eff2e8;
+  --md-sys-color-inverse-primary: #9fd492;
+  --md-sys-color-primary: #356a2b;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: #b9efac;
+  --md-sys-color-on-primary-container: #0b2005;
+  --md-sys-color-secondary: #51634f;
+  --md-sys-color-on-secondary: #ffffff;
+  --md-sys-color-secondary-container: #d4e8d1;
+  --md-sys-color-on-secondary-container: #0f1f10;
+  --md-sys-color-tertiary: #3a6562;
+  --md-sys-color-on-tertiary: #ffffff;
+  --md-sys-color-tertiary-container: #bcebe6;
+  --md-sys-color-on-tertiary-container: #00201e;
+  --md-sys-color-error: #ba1a1a;
+  --md-sys-color-on-error: #ffffff;
+  --md-sys-color-error-container: #ffdad6;
+  --md-sys-color-on-error-container: #410002;
+  --md-sys-color-outline: #73796d;
+  --md-sys-color-outline-variant: #c3c9bb;
+  --md-sys-color-scrim: #000000;
+  --md-sys-color-shadow: #000000;
+  --md-extended-color-scrim-soft: color-mix(in srgb, var(--md-sys-color-scrim) 30%, transparent);
+  --md-extended-color-scrim-strong: color-mix(in srgb, var(--md-sys-color-scrim) 48%, transparent);
+}
+
+/* --------------------------------------------------------------------------
+   Reset & base
+   -------------------------------------------------------------------------- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--md-sys-color-background);
+  color: var(--md-sys-color-on-surface);
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+html {
+  font-size: calc(16 * var(--px));
+  transition: background-color 0.5s var(--m3-ease-standard);
+}
+
+body {
+  font-family: var(--font-display);
+  font-size: calc(16 * var(--px));
+  font-weight: 500;
+  line-height: 1.3;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+h1, h2, h3, h4, h5, h6, p, ul, ol, li, figure, blockquote, dl, dd {
+  margin: 0;
+  padding: 0;
+}
+
+ul, ol {
+  list-style: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+button {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+img,
+svg {
+  display: block;
+  max-width: 100%;
+}
+
+svg {
+  flex: none;
+}
+
+a {
+  color: var(--md-sys-color-primary);
+}
+
+:focus-visible {
+  outline: calc(2 * var(--px)) solid var(--md-sys-color-primary);
+  outline-offset: calc(2 * var(--px));
+}
+
+::selection {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 40%, transparent);
+  color: var(--md-sys-color-on-surface);
+}
+
+/* Utility classes */
+.tabular,
+.mono {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.sr-only {
+  position: absolute !important;
+  width: calc(1 * var(--px));
+  height: calc(1 * var(--px));
+  padding: 0;
+  margin: calc(-1 * var(--px));
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.hide-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 42%, transparent);
+}
+
+@media (max-height: 350px) {
+  :root {
+    --pad-top: max(calc(52 * var(--px)), calc(env(safe-area-inset-top, 0) + calc(44 * var(--px))));
+    --pad-bottom: max(calc(48 * var(--px)), calc(env(safe-area-inset-bottom, 0) + calc(42 * var(--px))));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

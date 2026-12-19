@@ -1,0 +1,36 @@
+{
+  "name": "HorizonOS — Smart Display Hub",
+  "short_name": "HorizonOS",
+  "description": "A Material 3 smart display with ambient faces, a morphing Dynamic Island, a launchpad with local apps, live weather, and a picture frame.",
+  "id": "./",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0c110c",
+  "theme_color": "#0c110c",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": ["utilities", "lifestyle"],
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8ecfe6"/>
+      <stop offset="0.42" stop-color="#c8e9ee"/>
+      <stop offset="0.72" stop-color="#ffe4c4"/>
+      <stop offset="1" stop-color="#ffd0a4"/>
+    </linearGradient>
+    <radialGradient id="sunGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff6dc" stop-opacity="0.95"/>
+      <stop offset="0.4" stop-color="#ffe3ae" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#ffe3ae" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fffdf4"/>
+      <stop offset="0.7" stop-color="#ffeec6"/>
+      <stop offset="1" stop-color="#ffd58e"/>
+    </radialGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#66c2c9"/>
+      <stop offset="0.35" stop-color="#2f9cb4"/>
+      <stop offset="0.72" stop-color="#1a728f"/>
+      <stop offset="1" stop-color="#125571"/>
+    </linearGradient>
+    <linearGradient id="seaGlow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff2cc" stop-opacity="0.65"/>
+      <stop offset="1" stop-color="#fff2cc" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="cliff" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d99663"/>
+      <stop offset="0.5" stop-color="#b0624d"/>
+      <stop offset="1" stop-color="#6d3840"/>
+    </linearGradient>
+    <linearGradient id="cliffDark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8b4e46"/>
+      <stop offset="1" stop-color="#40212f"/>
+    </linearGradient>
+    <linearGradient id="sand" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6d9b0"/>
+      <stop offset="1" stop-color="#e2ae82"/>
+    </linearGradient>
+    <linearGradient id="wet" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="blur" x="-20%" y="-40%" width="140%" height="180%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="1000" fill="url(#sky)"/>
+  <circle cx="1140" cy="360" r="330" fill="url(#sunGlow)"/>
+  <circle cx="1140" cy="360" r="86" fill="url(#sun)"/>
+
+  <g fill="#ffffff" opacity="0.55" filter="url(#blur)">
+    <ellipse cx="360" cy="220" rx="250" ry="34"/>
+    <ellipse cx="780" cy="160" rx="210" ry="26" opacity="0.7"/>
+    <ellipse cx="1380" cy="250" rx="230" ry="30" opacity="0.6"/>
+  </g>
+  <g stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" opacity="0.6">
+    <path d="M420 300q20-14 40 0q20-14 40 0" fill="none"/>
+    <path d="M510 334q14-10 28 0q14-10 28 0" fill="none" opacity="0.7"/>
+    <path d="M920 262q18-12 36 0q18-12 36 0" fill="none" opacity="0.7"/>
+  </g>
+
+  <rect y="520" width="1600" height="480" fill="url(#sea)"/>
+  <ellipse cx="1140" cy="528" rx="150" ry="300" fill="url(#seaGlow)" opacity="0.6"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M0 580 Q 200 568, 420 582 T 880 580 T 1320 584 T 1600 578" stroke="#d8f4f4" stroke-width="4" opacity="0.42"/>
+    <path d="M0 642 Q 240 628, 500 646 T 1020 642 T 1600 648" stroke="#d8f4f4" stroke-width="3.4" opacity="0.34"/>
+    <path d="M0 714 Q 260 700, 560 718 T 1120 714 T 1600 720" stroke="#bde8ee" stroke-width="3" opacity="0.32"/>
+    <path d="M0 792 Q 280 780, 620 798 T 1220 792 T 1600 800" stroke="#a6dfe8" stroke-width="3" opacity="0.28"/>
+    <path d="M0 876 Q 300 866, 660 882 T 1300 878 T 1600 884" stroke="#8ed4e0" stroke-width="2.6" opacity="0.24"/>
+  </g>
+  <g fill="#ffffff" opacity="0.5">
+    <rect x="1040" y="560" width="200" height="5" rx="2.5"/>
+    <rect x="1080" y="608" width="120" height="4" rx="2"/>
+    <rect x="1010" y="668" width="160" height="4" rx="2" opacity="0.6"/>
+    <rect x="1064" y="742" width="96" height="3.4" rx="1.7" opacity="0.5"/>
+  </g>
+
+  <path d="M0 520 L0 1000 L560 1000 C 500 880, 430 760, 330 660 C 250 580, 150 540, 0 520 Z" fill="url(#cliffDark)"/>
+  <path d="M0 560 C 130 580, 260 650, 350 760 C 410 836, 470 920, 520 1000 L0 1000 Z" fill="url(#cliff)"/>
+  <g fill="#3f2230" opacity="0.6">
+    <path d="M60 640 C 150 680, 230 760, 300 860 L340 940 C 250 830, 160 720, 60 640 Z"/>
+    <path d="M20 760 C 90 800, 160 880, 210 980 L130 1000 C 90 900, 50 830, 20 760 Z"/>
+  </g>
+
+  <path d="M1600 560 C 1500 590, 1440 670, 1380 760 C 1330 836, 1280 922, 1240 1000 L1600 1000 Z" fill="url(#cliffDark)"/>
+  <path d="M1600 650 C 1540 690, 1490 760, 1450 840 C 1420 900, 1400 952, 1384 1000 L1600 1000 Z" fill="url(#cliff)"/>
+
+  <path d="M210 1000 C 420 900, 640 870, 860 888 C 1080 906, 1240 932, 1380 1000 Z" fill="url(#sand)"/>
+  <path d="M280 970 C 520 904, 800 904, 1070 936 C 1170 948, 1260 966, 1320 986 C 1040 960, 660 934, 280 970 Z" fill="url(#wet)" opacity="0.5"/>
+
+  <g fill="none" stroke="#33202a" stroke-linecap="round" opacity="0.92">
+    <path d="M300 880 C 330 800, 350 720, 372 640" stroke-width="20"/>
+    <path d="M366 660 C 280 590, 220 590, 150 630" stroke-width="16"/>
+    <path d="M368 650 C 300 560, 250 548, 180 566" stroke-width="14" opacity="0.85"/>
+    <path d="M372 668 C 450 600, 510 604, 566 652" stroke-width="16"/>
+    <path d="M374 654 C 460 566, 520 566, 590 596" stroke-width="14" opacity="0.85"/>
+    <path d="M366 640 C 360 570, 390 520, 450 486" stroke-width="14"/>
+    <path d="M368 640 C 390 566, 430 530, 492 520" stroke-width="15" opacity="0.9"/>
+  </g>
+  <ellipse cx="376" cy="892" rx="120" ry="16" fill="#6d3c3e" opacity="0.32"/>
+</svg>

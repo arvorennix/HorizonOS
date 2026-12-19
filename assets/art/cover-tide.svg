@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Slow Tide cover art">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0c2a3c"/><stop offset=".45" stop-color="#2a7187"/><stop offset=".72" stop-color="#8cc7c9"/><stop offset=".72" stop-color="#1a5568"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2d8296"/><stop offset="1" stop-color="#082330"/>
+    </linearGradient>
+    <radialGradient id="sun" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#fff2cc"/><stop offset=".62" stop-color="#ffd88f"/><stop offset="1" stop-color="#ffb86b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="600" height="432" fill="url(#sky)"/>
+  <rect y="432" width="600" height="168" fill="url(#sea)"/>
+  <circle cx="392" cy="310" r="120" fill="url(#sun)" opacity=".85"/>
+  <circle cx="392" cy="310" r="58" fill="#fff3d4" opacity=".95"/>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" opacity=".5">
+    <path d="M-10 452 C 80 436, 150 468, 240 452 S 400 436, 490 452 S 600 462, 630 452" stroke-width="3"/>
+    <path d="M-10 486 C 90 468, 170 502, 270 486 S 430 468, 520 486 S 610 494, 630 486" stroke-width="2.4" opacity=".75"/>
+    <path d="M-10 522 C 100 504, 190 538, 300 522 S 460 506, 560 522 S 620 528, 630 522" stroke-width="2" opacity=".55"/>
+    <path d="M-10 560 C 110 544, 210 576, 330 560 S 480 546, 600 560" stroke-width="1.6" opacity=".4"/>
+  </g>
+  <g fill="#ffe7b5" opacity=".55">
+    <rect x="366" y="452" width="52" height="5" rx="2.5"/><rect x="352" y="472" width="80" height="5" rx="2.5"/><rect x="338" y="494" width="108" height="5" rx="2.5" opacity=".7"/><rect x="360" y="520" width="64" height="4" rx="2" opacity=".5"/><rect x="374" y="546" width="36" height="4" rx="2" opacity=".4"/>
+  </g>
+  <g fill="#0b2534" opacity=".9">
+    <path d="M84 300 c 16 -34, 30 -52, 34 -74 c 12 22, 22 30, 30 44 c 6 -10, 10 -16, 12 -26 c 10 20, 16 34, 16 56 z"/>
+    <rect x="72" y="300" width="64" height="8" rx="4"/>
+  </g>
+  <g fill="#ffffff" opacity=".75">
+    <circle cx="110" cy="120" r="2.2"/><circle cx="190" cy="74" r="1.6"/><circle cx="286" cy="140" r="1.8"/><circle cx="490" cy="110" r="2"/><circle cx="538" cy="180" r="1.5"/><circle cx="70" cy="200" r="1.4"/>
+  </g>
+</svg>
