@@ -1,5 +1,6 @@
 import { icon, escapeHTML, segmented, switchRow } from '../shared.js';
 import { THEME_PRESETS, PRESET_ORDER } from '../../js/theme-engine.js';
+import { ALERT_SOUNDS, RINGTONE_SOUNDS, DEFAULT_SOUNDS } from '../../js/sound-fx.js';
 import { m3Slider, attachM3Sliders } from '../m3-slider.js';
 
 const TABS = [
@@ -239,15 +240,42 @@ export default {
         <div class="set-foot-note">${icon('info', 12)} You can also switch Do Not Disturb from Control Center.</div>`;
     };
 
+    const snd = () => (state.sounds && typeof state.sounds === 'object' ? state.sounds : {});
+    const soundRow = (key, title, sub, list, iconName) => {
+      const cur = list.includes(snd()[key]) ? snd()[key] : DEFAULT_SOUNDS[key];
+      return `
+        <section class="cust-subcard set-sound-card">
+          <div class="cust-row cust-row--top">
+            <div class="cust-row__text"><strong>${icon(iconName, 14)} ${escapeHTML(title)}</strong><small>${escapeHTML(sub)}</small></div>
+            <span class="cust-duration"><strong>${escapeHTML(cur)}</strong></span>
+          </div>
+          <div class="set-sound-chips" role="group" aria-label="${escapeHTML(title)} sound">
+            ${list.map((name) => `<button class="set-sound-chip ripple-host${name === cur ? ' is-on' : ''}" type="button" data-set-sound="${key}" data-sound-name="${escapeHTML(name)}" aria-pressed="${name === cur}">${icon(name === cur ? 'check' : 'play', 12)}<span>${escapeHTML(name)}</span></button>`).join('')}
+          </div>
+        </section>`;
+    };
+
     const panelSounds = () => {
       const volume = num('volume', 0.6);
       const alarmVolume = num('alarmVolume', 0.7);
+      const keyboardOn = snd().keyboard !== false;
       return `
-        ${head('volume', 'Sounds', 'Volume', 'Set the level for media, soundscapes, and alarms on this display.', `${Math.round(volume * 100)}%`)}
+        ${head('volume', 'Sounds', 'Sounds', 'Pick notification alerts, ringtones, and keyboard feedback for this display.', `${Math.round(volume * 100)}%`)}
         ${sliderCard({ key: 'volume', title: 'Media volume', sub: 'Music, soundscapes, and chimes', value: `${Math.round(volume * 100)}%`, min: 0, max: 1, step: 0.05, format: 'percent', labels: ['Mute', 'Loud'], iconName: 'volume' })}
         ${sliderCard({ key: 'alarmVolume', title: 'Alarm volume', sub: 'Clock alarms and timers', value: `${Math.round(alarmVolume * 100)}%`, min: 0, max: 1, step: 0.05, format: 'percent', labels: ['Soft', 'Loud'], iconName: 'bell' })}
+        <div class="set-subhead"><strong>Notification alerts</strong><small>Tap a sound to preview it</small></div>
+        ${soundRow('alert', 'General notifications', 'Default alert for every app', ALERT_SOUNDS, 'bell')}
+        ${soundRow('calendar', 'Calendar alerts', 'Event reminders from Calendar', ALERT_SOUNDS, 'calendar')}
+        ${soundRow('reminders', 'Reminder alerts', 'Due items from Reminders', ALERT_SOUNDS, 'check')}
+        ${soundRow('news', 'News alerts', 'Breaking stories and digests', ALERT_SOUNDS, 'globe')}
+        <div class="set-subhead"><strong>Timers and alarms</strong><small>Ringtones from your library</small></div>
+        ${soundRow('timer', 'Timer ringtone', 'Plays when a timer finishes', RINGTONE_SOUNDS, 'timer')}
+        ${soundRow('alarm', 'Alarm ringtone', 'Plays when an alarm goes off', RINGTONE_SOUNDS, 'clock')}
+        <section class="cust-subcard">
+          ${toggle('keyboard', 'Keyboard sounds', 'Play a soft click on on-screen keys', keyboardOn)}
+        </section>
         <div class="set-inline-actions">
-          <button class="app-btn app-btn--tonal ripple-host" type="button" data-set-test-sound>${icon('volume', 15)} Play a test chime</button>
+          <button class="app-btn app-btn--tonal ripple-host" type="button" data-set-test-sound>${icon('volume', 15)} Preview alert sound</button>
         </div>
         <div class="set-foot-note">${icon('info', 12)} Alarm volume is separate so alarms stay audible at night.</div>`;
     };
@@ -394,7 +422,7 @@ export default {
       notifications: panelNotifications, location: panelLocation, general: panelGeneral,
     };
 
-    const renderPanel = () => {
+    const renderPanel = ({ animate = false } = {}) => {
       const main = root.querySelector('#set-panel');
       if (!main) return;
       main.innerHTML = (PANELS[tab] || panelAccount)();
@@ -406,9 +434,12 @@ export default {
       });
       const prof = root.querySelector('[data-set-profile]');
       if (prof) prof.classList.toggle('is-active', tab === 'account');
-      main.classList.remove('is-enter');
-      void main.offsetWidth;
-      main.classList.add('is-enter');
+      // Replay the panel entrance only when the section changes, not on every toggle.
+      if (animate) {
+        main.classList.remove('is-enter');
+        void main.offsetWidth;
+        main.classList.add('is-enter');
+      }
     };
 
     const render = () => {
@@ -441,39 +472,35 @@ export default {
             <section class="cust-main set-main hide-scrollbar" id="set-panel" role="tabpanel"></section>
           </div>
         </div>`;
-      renderPanel();
-    };
-
-    const testChime = () => {
-      try {
-        const AudioCtor = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtor) return;
-        const ac = new AudioCtor();
-        const vol = Math.max(0.02, num('volume', 0.6)) * 0.25;
-        [660, 880].forEach((freq, i) => {
-          const osc = ac.createOscillator();
-          const gain = ac.createGain();
-          osc.type = 'sine';
-          osc.frequency.value = freq;
-          gain.gain.setValueAtTime(0, ac.currentTime + i * 0.16);
-          gain.gain.linearRampToValueAtTime(vol, ac.currentTime + i * 0.16 + 0.02);
-          gain.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + i * 0.16 + 0.38);
-          osc.connect(gain).connect(ac.destination);
-          osc.start(ac.currentTime + i * 0.16);
-          osc.stop(ac.currentTime + i * 0.16 + 0.4);
-        });
-        window.setTimeout(() => { try { ac.close(); } catch (_) { /* ignore */ } }, 1200);
-      } catch (_) { /* audio blocked */ }
+      renderPanel({ animate: true });
     };
 
     const onClick = async (event) => {
       const tabBtn = event.target.closest('[data-set-tab]');
-      if (tabBtn) { tab = tabBtn.dataset.setTab; confirmReset = false; renderPanel(); return; }
-      if (event.target.closest('[data-set-profile]')) { tab = 'account'; renderPanel(); return; }
+      if (tabBtn) { tab = tabBtn.dataset.setTab; confirmReset = false; renderPanel({ animate: true }); return; }
+      if (event.target.closest('[data-set-profile]')) { tab = 'account'; renderPanel({ animate: true }); return; }
+
+      const soundBtn = event.target.closest('[data-set-sound]');
+      if (soundBtn) {
+        const key = soundBtn.dataset.setSound;
+        const name = soundBtn.dataset.soundName;
+        if (typeof host.setSound === 'function') host.setSound(key, name);
+        if (typeof host.previewSound === 'function') host.previewSound(key, name);
+        renderPanel();
+        return;
+      }
 
       const toggleBtn = event.target.closest('[data-set-toggle]');
       if (toggleBtn) {
         const key = toggleBtn.dataset.setToggle;
+        if (key === 'keyboard') {
+          const next = !(snd().keyboard !== false);
+          if (typeof host.setSound === 'function') host.setSound('keyboard', next);
+          else { if (!state.sounds) state.sounds = {}; state.sounds.keyboard = next; host.persist(); }
+          if (next && typeof host.previewSound === 'function') host.previewSound('keyboard');
+          renderPanel();
+          return;
+        }
         if (key === 'display-dynamic') { host.setDynamic(!state.theme?.dynamic); renderPanel(); return; }
         const next = !bool(key, key === 'wifi' || key === 'fullscreen');
         if (key === 'wifi' && next && !state.ui.wifiName) state.ui.wifiName = 'Horizon Home';
@@ -527,7 +554,10 @@ export default {
         renderPanel();
         return;
       }
-      if (event.target.closest('[data-set-test-sound]')) { testChime(); return; }
+      if (event.target.closest('[data-set-test-sound]')) {
+        if (typeof host.previewSound === 'function') host.previewSound('alert');
+        return;
+      }
       if (event.target.closest('[data-set-reset-start]')) { confirmReset = true; renderPanel(); return; }
       if (event.target.closest('[data-set-reset-cancel]')) { confirmReset = false; renderPanel(); return; }
       if (event.target.closest('[data-set-reset-confirm]')) {

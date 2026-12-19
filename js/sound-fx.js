@@ -46,7 +46,6 @@ export class SoundFX {
     this.ring = null;
     this.ringSynth = 0;
     this.ac = null;
-    this._ringAudio = null;
   }
 
   _cfg() {
@@ -79,10 +78,6 @@ export class SoundFX {
     if (this.ring) {
       try { this.ring.pause(); } catch (_) { /* ignore */ }
       this.ring = null;
-    }
-    if (this._ringAudio) {
-      try { this._ringAudio.pause(); } catch (_) { /* ignore */ }
-      this._ringAudio = null;
     }
   }
 
@@ -153,18 +148,19 @@ export class SoundFX {
     this._playFile('Notifications', name, Math.max(0.15, clamp01(ui.volume)));
   }
 
-  /** Preview a specific sound key from Settings. */
-  preview(key) {
+  /** Preview a specific sound key (or a named sound) from Settings. */
+  preview(key, name) {
     const { ui, sounds } = this._cfg();
+    if (key === 'keyboard') { this.keyClick(true); return; }
     if (RING_KINDS.includes(key)) {
-      const name = pickRingtoneName(sounds[key]);
+      const pick = pickRingtoneName(name || sounds[key]);
       this.stopAll();
-      this._playFile('Ringtones', name, clamp01(ui.alarmVolume), { loop: false });
+      this._playFile('Ringtones', pick, clamp01(ui.alarmVolume), { loop: false });
       return;
     }
     const k = ALERT_KINDS.includes(key) ? key : 'alert';
     this.stopOneShot();
-    this._playFile('Notifications', pickAlertName(sounds[k]), Math.max(0.15, clamp01(ui.volume)), { loop: false });
+    this._playFile('Notifications', pickAlertName(name || sounds[k]), Math.max(0.15, clamp01(ui.volume)), { loop: false });
   }
 
   /** Ring an alarm or timer until stopRing() is called. */
@@ -177,9 +173,9 @@ export class SoundFX {
   }
 
   /** Soft keyboard key click (synthesized — no files needed). */
-  keyClick() {
+  keyClick(force = false) {
     const { ui, sounds } = this._cfg();
-    if (!sounds.keyboard || ui.dnd) return;
+    if ((!sounds.keyboard && !force) || (ui.dnd && !force)) return;
     const ac = this._ctx();
     if (!ac) return;
     try { if (ac.state === 'suspended') ac.resume(); } catch (_) { /* ignore */ }

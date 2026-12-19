@@ -146,7 +146,7 @@ export default {
 
     const panelHTML = () => (tab === 'palettes' ? palettesHTML() : tab === 'appearance' ? appearanceHTML() : motionHTML());
 
-    const renderPanel = () => {
+    const renderPanel = ({ animate = false } = {}) => {
       const main = root.querySelector('#cust-panel');
       if (!main) return;
       main.innerHTML = panelHTML();
@@ -156,9 +156,11 @@ export default {
         b.classList.toggle('is-active', on);
         b.setAttribute('aria-selected', on ? 'true' : 'false');
       });
-      main.classList.remove('is-enter');
-      void main.offsetWidth;
-      main.classList.add('is-enter');
+      if (animate) {
+        main.classList.remove('is-enter');
+        void main.offsetWidth;
+        main.classList.add('is-enter');
+      }
     };
 
     const render = () => {
@@ -186,12 +188,12 @@ export default {
             <section class="cust-main hide-scrollbar" id="cust-panel" role="tabpanel"></section>
           </div>
         </div>`;
-      renderPanel();
+      renderPanel({ animate: true });
     };
 
     const onClick = (event) => {
       const tabBtn = event.target.closest('[data-cust-tab]');
-      if (tabBtn) { tab = tabBtn.dataset.custTab; renderPanel(); return; }
+      if (tabBtn) { tab = tabBtn.dataset.custTab; renderPanel({ animate: true }); return; }
       const pal = event.target.closest('[data-cust-preset]');
       if (pal) { host.setPreset(pal.dataset.custPreset); renderPanel(); return; }
       const scheme = event.target.closest('[data-cust-scheme]');

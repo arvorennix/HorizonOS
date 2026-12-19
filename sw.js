@@ -1,6 +1,6 @@
 /* HorizonOS V1 — offline cache-first Service Worker */
-const CACHE_NAME = 'horizon-os-shell-v6';
-const DATA_CACHE = 'horizon-os-data-v6';
+const CACHE_NAME = 'horizon-os-shell-v7';
+const DATA_CACHE = 'horizon-os-data-v7';
 
 const APP_SHELL = [
   './',
@@ -23,6 +23,7 @@ const APP_SHELL = [
   './js/rotation-engine.js',
   './js/faces.js',
   './js/sensors.js',
+  './js/sound-fx.js',
   './js/app.js',
   './apps/shared.js',
   './apps/registry.js',
@@ -81,6 +82,25 @@ const APP_SHELL = [
   './assets/weather/rain.png',
   './assets/weather/snow.png',
   './assets/weather/storm.png',
+  './sounds/Notifications/Brilliant.wav',
+  './sounds/Notifications/Cheer.wav',
+  './sounds/Notifications/Flutter.wav',
+  './sounds/Notifications/Globe.wav',
+  './sounds/Notifications/Moment.wav',
+  './sounds/Notifications/Quad.wav',
+  './sounds/Notifications/Resonate.wav',
+  './sounds/Notifications/Scoop.wav',
+  './sounds/Notifications/Timekeeper.wav',
+  './sounds/Notifications/Tinker.wav',
+  './sounds/Ringtones/Focus.wav',
+  './sounds/Ringtones/Jingle.wav',
+  './sounds/Ringtones/Nighthawk.wav',
+  './sounds/Ringtones/Pebbles.wav',
+  './sounds/Ringtones/Rattle.wav',
+  './sounds/Ringtones/Transmit.wav',
+  './sounds/Ringtones/Twirl.wav',
+  './sounds/Ringtones/Windup.wav',
+  './sounds/Ringtones/Wonder.wav',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png'

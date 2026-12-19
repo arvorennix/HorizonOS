@@ -10,10 +10,18 @@ export default {
     if (!Array.isArray(state.reminders)) state.reminders = [];
     let filter = 'open';
 
+    const fmtRemind = (ts) => {
+      const d = new Date(ts);
+      const today = new Date();
+      const time = `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() >= 12 ? 'PM' : 'AM'}`;
+      return d.toDateString() === today.toDateString() ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+    };
+
     const rowHTML = (r) => `
       <div class="rem-row${r.done ? ' is-done' : ''}" data-rem-id="${escapeHTML(r.id)}">
         <button class="rem-check ripple-host" type="button" data-rem-toggle="${escapeHTML(r.id)}" role="checkbox" aria-checked="${r.done}" aria-label="Mark ${escapeHTML(r.text)} as ${r.done ? 'not done' : 'done'}">${icon('check', 15, 2.6)}</button>
         <span class="rem-text">${escapeHTML(r.text)}</span>
+        ${!r.done && r.remindAt ? `<span class="rem-time">${icon('clock', 12)} ${escapeHTML(fmtRemind(r.remindAt))}</span>` : ''}
         <button class="app-iconbtn app-iconbtn--danger ripple-host" type="button" data-rem-delete="${escapeHTML(r.id)}" aria-label="Delete reminder">${icon('trash', 15)}</button>
       </div>`;
 
@@ -29,6 +37,7 @@ export default {
               <form class="rem-form" id="rem-form" autocomplete="off">
                 <span class="rem-form__icon">${icon('plus', 18)}</span>
                 <input class="app-input" id="rem-input" type="text" maxlength="120" placeholder="Add a reminder…" aria-label="New reminder">
+                <input class="app-input rem-time-input" id="rem-time" type="time" aria-label="Reminder time (optional)" title="Optional reminder time">
                 <button class="app-btn app-btn--filled ripple-host" type="submit">Add</button>
               </form>
               <div class="rem-tabs">
@@ -83,7 +92,16 @@ export default {
       const input = root.querySelector('#rem-input');
       const text = (input?.value || '').trim();
       if (!text) { input?.focus(); return; }
-      state.reminders.unshift({ id: uid('rem'), text, done: false, createdAt: Date.now() });
+      let remindAt = 0;
+      const timeVal = root.querySelector('#rem-time')?.value || '';
+      if (/^\d{2}:\d{2}$/.test(timeVal)) {
+        const [h, m] = timeVal.split(':').map(Number);
+        const d = new Date();
+        const target = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, m, 0, 0);
+        if (target.getTime() <= Date.now()) target.setDate(target.getDate() + 1);
+        remindAt = target.getTime();
+      }
+      state.reminders.unshift({ id: uid('rem'), text, done: false, createdAt: Date.now(), remindAt, alerted: false });
       filter = 'open';
       ctx.host.persist();
       render();

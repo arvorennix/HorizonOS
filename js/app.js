@@ -254,6 +254,8 @@ function sanitizeReminders(raw) {
     text: String(r.text).slice(0, 200),
     done: !!r.done,
     createdAt: Number(r.createdAt) || Date.now(),
+    remindAt: Number(r.remindAt) || 0,
+    alerted: !!r.alerted,
   }));
 }
 
@@ -269,6 +271,7 @@ function sanitizeCalendar(raw) {
         date: String(e.date),
         time: /^\d{2}:\d{2}$/.test(String(e.time || '')) ? String(e.time) : '',
         title: String(e.title).slice(0, 120),
+        alerted: !!e.alerted,
       });
     });
   }
@@ -571,10 +574,10 @@ const host = {
   setUiPref: (key, value) => setUiPref(key, value),
   refreshData: () => refreshAllData(),
   clearCaches: () => clearAppCaches(),
-  notify: (appId, title, body) => pushNotification(appId, title, body),
+  notify: (appId, title, body, opts) => pushNotification(appId, title, body, opts),
   openClock: (tab = 'alarms') => openApp('clock', null, { tab }),
   setSound: (key, value) => setSound(key, value),
-  previewSound: (key) => sfx.preview(key),
+  previewSound: (key, name) => sfx.preview(key, name),
   startRing: (kind = 'alarm') => sfx.startRing(kind),
   stopRing: () => sfx.stopRing(),
   timersChanged: () => { syncPrimaryTimer(); persist(); tickTimers(); renderIsland(); },
@@ -1102,7 +1105,8 @@ function stopTimerFinal() {
   sfx.stopRing();
   timerFinalEl.classList.remove('is-ringing');
   timerFinal.ringing = false;
-  state.timers.forEach((t) => { if (t.done) t.done = false; });
+  state.timers = state.timers.filter((t) => !t.done);
+  syncPrimaryTimer();
   persist();
   exitTimerFinal();
   if (activeApp === 'clock') appController?.refresh?.();
@@ -2324,7 +2328,7 @@ lpSearch.addEventListener('pointerdown', () => openSoftKeyboard(lpSearch));
 
 launchpadEl.addEventListener('pointerdown', (event) => {
   if (event.pointerType === 'mouse' && event.button !== 0) return;
-  if (event.target.closest('.lp-app, .lp-search, .lp-return, .dock')) return;
+  if (event.target.closest('.lp-app, .lp-search, .dock')) return;
   lpSwipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
 });
 window.addEventListener('pointermove', (event) => {
@@ -2819,6 +2823,52 @@ function pushNotification(appId, title, body, opts = {}) {
   }
   try { if (navigator.vibrate && !state.ui.dnd) navigator.vibrate(14); } catch (_) { /* optional */ }
   return n;
+}
+
+/* Category alerts: due Calendar events, timed Reminders, and new top News stories. */
+let lastDueCheck = 0;
+function checkDueAlerts() {
+  const now = Date.now();
+  if (now - lastDueCheck < 5000) return;
+  lastDueCheck = now;
+  const d = new Date(now);
+  const iso = todayIso(d);
+  const nowMin = d.getHours() * 60 + d.getMinutes();
+  let changed = false;
+  for (const ev of state.calendar?.events || []) {
+    if (!ev || ev.alerted || ev.date !== iso || !ev.time) continue;
+    const [h, m] = String(ev.time).split(':').map(Number);
+    if (!Number.isFinite(h) || !Number.isFinite(m)) continue;
+    const due = h * 60 + m;
+    if (nowMin >= due && nowMin - due <= 1) {
+      ev.alerted = true;
+      changed = true;
+      pushNotification('calendar', 'Calendar', `${ev.title} · ${ev.time}`);
+    }
+  }
+  for (const r of state.reminders || []) {
+    if (!r || r.done || r.alerted) continue;
+    const at = Number(r.remindAt) || 0;
+    if (at && now >= at && now - at < 10 * 60 * 1000) {
+      r.alerted = true;
+      changed = true;
+      pushNotification('reminders', 'Reminders', r.text || 'Reminder');
+    }
+  }
+  if (changed) persist();
+}
+
+let newsTopSeen = null;
+let newsAlertPrimed = false;
+function watchNewsAlerts(data) {
+  const items = Array.isArray(data?.items) ? data.items : [];
+  const top = items[0];
+  const id = top ? String(top.id || top.title || '') : '';
+  // Offline fallback cards are not breaking news.
+  if (!id || /^sample-/.test(id) || /offline/i.test(String(top.source || ''))) return;
+  if (!newsAlertPrimed) { newsAlertPrimed = true; newsTopSeen = id; return; }
+  if (newsTopSeen && id !== newsTopSeen) pushNotification('news', 'News', top.title || 'New top story');
+  newsTopSeen = id;
 }
 
 let fsTriedAt = -1e9;
@@ -3689,6 +3739,7 @@ async function initCameraSensing() {
    Clocks
    ========================================================================== */
 function tickClocks() {
+  checkDueAlerts();
   const now = new Date();
   if (nightTimeEl) nightTimeEl.textContent = `${now.getHours() % 12 || 12}:${pad2(now.getMinutes())} ${now.getHours() >= 12 ? 'PM' : 'AM'}`;
   if (nightDateEl) nightDateEl.textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
@@ -3847,6 +3898,7 @@ sensors = new SmartSensors({
 
 weather.load().catch(() => {});
 news.load().catch(() => {});
+if (news && typeof news.subscribe === 'function') news.subscribe(watchNewsAlerts);
 const weatherRefresh = window.setInterval(() => { weather.load({ force: true }).catch(() => {}); }, 15 * 60 * 1000);
 const newsRefresh = window.setInterval(() => { news.load({ force: true }).catch(() => {}); }, 20 * 60 * 1000);
 

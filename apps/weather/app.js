@@ -350,6 +350,7 @@ export default {
     }
 
     /* ------------------------------------------------------------- render */
+    let introPlayed = false;
     function render() {
       if (destroyed) return;
       const prevTop = scrollEl.scrollTop || 0;
@@ -539,6 +540,9 @@ export default {
       /* Restore scroll after unit toggles and refreshes. */
       scrollEl.scrollTop = Math.min(prevTop, Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight));
       onScroll();
+      // Replay the entrance animation only when the app opens, not on refresh or unit changes.
+      if (introPlayed) contentEl.querySelectorAll('.wx-anim').forEach((el) => el.classList.remove('wx-anim'));
+      introPlayed = true;
 
       if (ioSupported) {
         contentEl.classList.add('wx-io');

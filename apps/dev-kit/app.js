@@ -217,7 +217,7 @@ export default {
 
     const panelHTML = () => (tab === 'diag' ? diagHTML() : tab === 'tweaks' ? tweaksHTML() : actionsHTML());
 
-    const renderPanel = () => {
+    const renderPanel = ({ animate = false } = {}) => {
       const main = root.querySelector('#dk-panel');
       if (!main) return;
       main.innerHTML = panelHTML();
@@ -226,9 +226,11 @@ export default {
         b.classList.toggle('is-active', on);
         b.setAttribute('aria-selected', on ? 'true' : 'false');
       });
-      main.classList.remove('is-enter');
-      void main.offsetWidth;
-      main.classList.add('is-enter');
+      if (animate) {
+        main.classList.remove('is-enter');
+        void main.offsetWidth;
+        main.classList.add('is-enter');
+      }
       if (tab === 'diag') renderDiagnostics();
     };
 
@@ -253,7 +255,7 @@ export default {
             <section class="dk-main hide-scrollbar" id="dk-panel" role="tabpanel"></section>
           </div>
         </div>`;
-      renderPanel();
+      renderPanel({ animate: true });
     };
 
     const runAction = async (id) => {
@@ -283,7 +285,7 @@ export default {
 
     const onClick = async (event) => {
       const tabBtn = event.target.closest('[data-dk-tab]');
-      if (tabBtn) { tab = tabBtn.dataset.dkTab; renderPanel(); return; }
+      if (tabBtn) { tab = tabBtn.dataset.dkTab; renderPanel({ animate: true }); return; }
       if (event.target.closest('[data-dk-refresh]')) {
         pushLog('info', 'diagnostics refreshed');
         renderDiagnostics();

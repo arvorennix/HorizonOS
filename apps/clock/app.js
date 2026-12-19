@@ -65,54 +65,16 @@ function sanitizeAlarms(raw) {
       days: Array.isArray(a.days) ? [...new Set(a.days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))] : [],
       enabled: a.enabled !== false,
       snoozeUntil: Number(a.snoozeUntil) || 0,
+      createdAt: Number(a.createdAt) || 0,
     }));
 }
 
-function setupAlarmAudio() {
-  let ac = null;
-  let timer = 0;
-  let gain = null;
-  const stop = () => {
-    window.clearInterval(timer);
-    timer = 0;
-    if (gain) {
-      try { gain.gain.setTargetAtTime(0, ac.currentTime, 0.04); } catch (_) { /* ignore */ }
-    }
-    const old = ac;
-    window.setTimeout(() => { try { if (old) old.close(); } catch (_) { /* ignore */ } }, 220);
-    ac = null;
-    gain = null;
+/** Alarms ring with the chosen ringtone from sounds/Ringtones. */
+function setupAlarmAudio(ctx) {
+  return {
+    start() { try { ctx.host.startRing?.('alarm'); } catch (_) { /* audio blocked */ } },
+    stop() { try { ctx.host.stopRing?.(); } catch (_) { /* ignore */ } },
   };
-  const beep = (freq = 880, when = 0, dur = 0.16) => {
-    if (!ac || !gain) return;
-    const o = ac.createOscillator();
-    const g = ac.createGain();
-    o.type = 'sine';
-    o.frequency.value = freq;
-    const t = ac.currentTime + when;
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(0.18, t + 0.03);
-    g.gain.linearRampToValueAtTime(0, t + dur);
-    o.connect(g);
-    g.connect(gain);
-    o.start(t);
-    o.stop(t + dur + 0.03);
-  };
-  const start = () => {
-    stop();
-    try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      ac = new AC();
-      gain = ac.createGain();
-      gain.gain.value = 0.9;
-      gain.connect(ac.destination);
-      const ring = () => { beep(880, 0, 0.18); beep(1175, 0.26, 0.18); beep(880, 0.52, 0.18); };
-      ring();
-      timer = window.setInterval(ring, 1500);
-    } catch (_) { /* audio unavailable */ }
-  };
-  return { start, stop };
 }
 
 export default {
@@ -123,13 +85,15 @@ export default {
   mount(root, ctx) {
     const state = ctx.state;
     state.alarms = sanitizeAlarms(state.alarms);
-    if (!state.timer || typeof state.timer !== 'object') state.timer = { endsAt: 0, remainingMs: 0, running: false, totalMs: 0, label: 'Timer' };
-    else {
-      state.timer.running = !!state.timer.running;
-      state.timer.endsAt = Number(state.timer.endsAt) || 0;
-      state.timer.remainingMs = Math.max(0, Number(state.timer.remainingMs) || 0);
-      state.timer.totalMs = Math.max(0, Number(state.timer.totalMs) || 0);
+    if (!Array.isArray(state.timers)) state.timers = [];
+    if (!state.timers.length && (state.timer?.running || state.timer?.remainingMs > 0)) {
+      state.timers.push({
+        id: uid('timer'), label: state.timer.label || 'Timer', running: !!state.timer.running,
+        endsAt: Number(state.timer.endsAt) || 0, remainingMs: Math.max(0, Number(state.timer.remainingMs) || 0),
+        totalMs: Math.max(0, Number(state.timer.totalMs) || 0), done: false,
+      });
     }
+    state.timer = state.timer && typeof state.timer === 'object' ? state.timer : { endsAt: 0, remainingMs: 0, running: false, totalMs: 0, label: 'Timer' };
 
     const initialTab = ctx.appOptions?.tab;
     let tab = TABS.some((t) => t.id === initialTab) ? initialTab : 'clock';
@@ -142,27 +106,11 @@ export default {
     let ringing = null; // { alarm, snooze? }
     let picker = null; // { id, hour12, minute, period, days:Set, label }
     let timerDraft = { minutes: 5, seconds: 0 };
-    let timerDone = false;
-    let timerDoneTimer = 0;
-    const audio = setupAlarmAudio();
+    const audio = setupAlarmAudio(ctx);
 
-    if (state.timer.running && state.timer.endsAt <= Date.now()) {
-      state.timer.running = false;
-      state.timer.remainingMs = 0;
-    }
-    if (state.timer.running) {
-      const remain = Math.max(0, state.timer.endsAt - Date.now());
-      timerDraft = { minutes: Math.floor(remain / 60000), seconds: Math.floor((remain % 60000) / 1000) };
-    } else if (state.timer.remainingMs > 0) {
-      timerDraft = { minutes: Math.floor(state.timer.remainingMs / 60000), seconds: Math.floor((state.timer.remainingMs % 60000) / 1000) };
-    }
-
-    const timerRemaining = () => {
-      const t = state.timer;
-      if (t.running) return Math.max(0, t.endsAt - Date.now());
-      return Math.max(0, t.remainingMs);
-    };
-    const timerTotal = () => Math.max(1, state.timer.totalMs || timerRemaining() || 1);
+    const runningTimers = () => state.timers.filter((t) => t && t.running && Number(t.endsAt) > 0).sort((a, b) => a.endsAt - b.endsAt);
+    const timerLeft = (t) => Math.max(0, t.running ? t.endsAt - Date.now() : Number(t.remainingMs) || 0);
+    const numTimers = () => state.timers.length;
 
     const currentElapsed = () => stopElapsed + (stopRunning ? performance.now() - stopStart : 0);
 
@@ -186,7 +134,7 @@ export default {
       }
       ctx.host.persist();
       audio.start();
-      try { ctx.host.notify?.('clock', 'Alarm', alarm.label || 'Alarm'); } catch (_) { /* optional */ }
+      try { ctx.host.notify?.('clock', 'Alarm', alarm.label || 'Alarm', { silent: true }); } catch (_) { /* optional */ }
       render();
     };
 
@@ -205,18 +153,6 @@ export default {
             return;
           }
         }
-      }
-      if (state.timer.running && state.timer.endsAt <= nowMs) {
-        state.timer.running = false;
-        state.timer.remainingMs = 0;
-        state.timer.endsAt = 0;
-        timerDone = true;
-        ctx.host.persist();
-        try { ctx.host.notify?.('clock', 'Timer', 'Your timer finished'); } catch (_) { /* optional */ }
-        audio.start();
-        window.clearTimeout(timerDoneTimer);
-        timerDoneTimer = window.setTimeout(() => { if (!ringing) audio.stop(); }, 5000);
-        render();
       }
     };
 
@@ -347,58 +283,70 @@ export default {
     };
 
     const timerHTML = () => {
-      const t = state.timer;
-      const remain = timerRemaining();
-      const total = timerTotal();
-      const frac = t.running || remain > 0 ? Math.max(0, Math.min(1, remain / total)) : 1;
+      const all = state.timers.slice();
+      const running = runningTimers();
+      const focus = running[0] || all.find((t) => !t.running && !t.done && Number(t.remainingMs) > 0) || null;
+      const draftMs = (timerDraft.minutes * 60 + timerDraft.seconds) * 1000;
+      const remain = focus ? timerLeft(focus) : draftMs;
+      const total = focus ? Math.max(1, Number(focus.totalMs) || remain || 1) : Math.max(1, draftMs || 1);
+      const frac = focus ? Math.max(0, Math.min(1, remain / total)) : 1;
       const dash = 326.73;
-      const active = t.running || remain > 0;
       return `
         <div class="clk-timer">
-          <div class="clk-timer__ring app-card${timerDone ? ' is-done' : ''}">
+          <div class="clk-timer__ring app-card">
             <svg viewBox="0 0 120 120" aria-hidden="true">
               <circle cx="60" cy="60" r="52" class="clk-ring-bg"/>
               <circle cx="60" cy="60" r="52" class="clk-ring-fg clk-ring-fg--timer" stroke-dasharray="${dash}" stroke-dashoffset="${(dash * (1 - frac)).toFixed(2)}"/>
             </svg>
             <div class="clk-timer__read">
-              <strong id="clk-timer-time">${timerDone ? '00:00' : fmtCountdown(active ? remain : (timerDraft.minutes * 60 + timerDraft.seconds) * 1000)}</strong>
-              <small>${timerDone ? 'Timer done' : t.running ? 'Counting down' : remain > 0 ? 'Paused' : 'Timer'}</small>
+              <strong id="clk-timer-time">${fmtCountdown(remain)}</strong>
+              <small id="clk-timer-state">${focus ? (focus.running ? (running.length > 1 ? `${running.length} timers running` : 'Counting down') : 'Paused') : 'New timer'}</small>
             </div>
           </div>
-          ${!active ? `
-            <div class="clk-timer__set">
-              <div class="clk-presets">
-                ${TIMER_PRESETS.map((m) => `<button class="clk-preset ripple-host${timerDraft.minutes === m && timerDraft.seconds === 0 ? ' is-on' : ''}" type="button" data-clk-preset="${m}">${m} min</button>`).join('')}
+          <div class="clk-timer__set">
+            <div class="clk-presets">
+              ${TIMER_PRESETS.map((m) => `<button class="clk-preset ripple-host${timerDraft.minutes === m && timerDraft.seconds === 0 ? ' is-on' : ''}" type="button" data-clk-preset="${m}">${m} min</button>`).join('')}
+            </div>
+            <div class="clk-timer__steppers">
+              <div class="clk-stepper clk-stepper--sm">
+                <button class="clk-step ripple-host" type="button" data-clk-tstep="minutes" data-dir="1" aria-label="Minutes up">${icon('plus', 14)}</button>
+                <strong>${pad2(timerDraft.minutes)}</strong>
+                <small>min</small>
+                <button class="clk-step ripple-host" type="button" data-clk-tstep="minutes" data-dir="-1" aria-label="Minutes down">${icon('minus', 14)}</button>
               </div>
-              <div class="clk-timer__steppers">
-                <div class="clk-stepper clk-stepper--sm">
-                  <button class="clk-step ripple-host" type="button" data-clk-tstep="minutes" data-dir="1" aria-label="Minutes up">${icon('plus', 14)}</button>
-                  <strong>${pad2(timerDraft.minutes)}</strong>
-                  <small>min</small>
-                  <button class="clk-step ripple-host" type="button" data-clk-tstep="minutes" data-dir="-1" aria-label="Minutes down">${icon('minus', 14)}</button>
-                </div>
-                <div class="clk-stepper clk-stepper--sm">
-                  <button class="clk-step ripple-host" type="button" data-clk-tstep="seconds" data-dir="5" aria-label="Seconds up">${icon('plus', 14)}</button>
-                  <strong>${pad2(timerDraft.seconds)}</strong>
-                  <small>sec</small>
-                  <button class="clk-step ripple-host" type="button" data-clk-tstep="seconds" data-dir="-5" aria-label="Seconds down">${icon('minus', 14)}</button>
-                </div>
+              <div class="clk-stepper clk-stepper--sm">
+                <button class="clk-step ripple-host" type="button" data-clk-tstep="seconds" data-dir="5" aria-label="Seconds up">${icon('plus', 14)}</button>
+                <strong>${pad2(timerDraft.seconds)}</strong>
+                <small>sec</small>
+                <button class="clk-step ripple-host" type="button" data-clk-tstep="seconds" data-dir="-5" aria-label="Seconds down">${icon('minus', 14)}</button>
               </div>
-            </div>` : ''}
-          <div class="clk-stop__actions">
-            ${!active ? `
-              <button class="clk-btn clk-btn--filled ripple-host clk-stop__main" type="button" data-clk-timer="start" ${(timerDraft.minutes * 60 + timerDraft.seconds) <= 0 ? 'disabled' : ''}>${icon('play', 16)} Start timer</button>` : `
-              <button class="clk-btn clk-btn--tonal ripple-host" type="button" data-clk-timer="reset">${icon('refresh', 15)} Reset</button>
-              <button class="clk-btn clk-btn--filled ripple-host clk-stop__main" type="button" data-clk-timer="${t.running ? 'pause' : 'resume'}">${icon(t.running ? 'pause' : 'play', 16)} ${t.running ? 'Pause' : 'Resume'}</button>`}
+            </div>
           </div>
-          ${!active && remain === 0 && !timerDone ? `<button class="clk-btn clk-btn--tonal ripple-host" type="button" data-clk-tstep="minutes" data-dir="1">${icon('plus', 14)} 1 min</button>` : ''}
+          <div class="clk-stop__actions">
+            <button class="clk-btn clk-btn--filled ripple-host clk-stop__main" type="button" data-clk-timer="start" ${draftMs <= 0 ? 'disabled' : ''}>${icon('play', 16)} Start timer</button>
+          </div>
+          ${all.length ? `<div class="clk-timers">
+            ${all.map((t) => {
+              const left = fmtCountdown(timerLeft(t));
+              return `<div class="clk-timer-row app-card${t.done ? ' is-done' : t.running ? '' : ' is-paused'}" style="--i:0">
+                <span class="clk-timer-row__icon">${icon('timer', 16)}</span>
+                <span class="clk-timer-row__text"><strong>${escapeHTML(t.label || 'Timer')}</strong><small data-clk-timer-left="${escapeHTML(t.id)}">${t.done ? 'Done' : left}${t.running || t.done ? '' : ' · Paused'}</small></span>
+                ${t.done ? '' : t.running
+                  ? `<button class="clk-mini ripple-host" type="button" data-clk-timer-pause="${escapeHTML(t.id)}" aria-label="Pause timer">${icon('pause', 14)}</button>`
+                  : `<button class="clk-mini ripple-host" type="button" data-clk-timer-resume="${escapeHTML(t.id)}" aria-label="Resume timer">${icon('play', 14)}</button>`}
+                <button class="clk-mini ripple-host" type="button" data-clk-timer-remove="${escapeHTML(t.id)}" aria-label="Delete timer">${icon('close', 14)}</button>
+              </div>`;
+            }).join('')}
+          </div>` : ''}
         </div>`;
     };
 
     const clockHTML = () => {
       const now = new Date();
       const nextAlarm = state.alarms.filter((a) => a.enabled).sort((a, b) => a.time.localeCompare(b.time))[0];
-      const timerOn = state.timer.running;
+      const running = runningTimers();
+      const timerOn = running.length > 0;
+      const timerLabel = timerOn ? fmtCountdown(timerLeft(running[0])) : '';
       const ticks = Array.from({ length: 60 }, (_, i) => {
         const major = i % 5 === 0;
         const a = (i * 6 * Math.PI) / 180;
@@ -424,7 +372,7 @@ export default {
             <div class="clk-digital__date" id="clk-date">—</div>
             <div class="clk-digital__chips">
               <button class="clk-chip ripple-host" type="button" data-clk-goto="alarms">${icon('bell', 13)} ${nextAlarm ? `Next alarm ${fmtAlarm12(nextAlarm.time).h}:${pad2(fmtAlarm12(nextAlarm.time).m)} ${fmtAlarm12(nextAlarm.time).ampm}` : 'No alarm set'}</button>
-              <button class="clk-chip ripple-host" type="button" data-clk-goto="timer">${icon('timer', 13)} ${timerOn ? `Timer ${fmtCountdown(timerRemaining())}` : 'Timer ready'}</button>
+              <button class="clk-chip ripple-host" type="button" data-clk-goto="timer">${icon('timer', 13)} ${timerOn ? `Timer ${timerLabel}` : 'Timer ready'}</button>
             </div>
           </div>
           <div class="clk-quick">
@@ -432,7 +380,7 @@ export default {
               <span>${icon('bell', 20)}</span><strong>Alarms</strong><small>${state.alarms.filter((a) => a.enabled).length} active</small>
             </button>
             <button class="clk-quick__card app-card ripple-host" type="button" data-clk-goto="timer">
-              <span>${icon('timer', 20)}</span><strong>Timer</strong><small>${timerOn ? fmtCountdown(timerRemaining()) : 'Set a countdown'}</small>
+              <span>${icon('timer', 20)}</span><strong>Timer</strong><small>${timerOn ? timerLabel : 'Set a countdown'}</small>
             </button>
             <button class="clk-quick__card app-card ripple-host" type="button" data-clk-goto="stopwatch">
               <span>${icon('speed', 20)}</span><strong>Stopwatch</strong><small>${stopRunning ? 'Running' : 'Ready'}</small>
@@ -485,7 +433,7 @@ export default {
       }
     };
 
-    const render = () => {
+    const render = ({ animate = false } = {}) => {
       root.innerHTML = `
         <div class="app-page app-page--clockclk clk-page">
           <div class="clk-shell">
@@ -499,7 +447,7 @@ export default {
                   <button class="clk-tab ripple-host${t.id === tab ? ' is-active' : ''}" type="button" role="tab" data-clk-tab="${t.id}" aria-selected="${t.id === tab}">
                     <span class="clk-tab__icon">${icon(t.icon, 18)}</span><span>${t.label}</span>
                     ${t.id === 'alarms' && state.alarms.filter((a) => a.enabled).length ? `<i class="clk-tab__badge">${state.alarms.filter((a) => a.enabled).length}</i>` : ''}
-                    ${t.id === 'timer' && state.timer.running ? '<i class="clk-tab__live"></i>' : ''}
+                    ${t.id === 'timer' && numTimers() ? `<i class="clk-tab__live"></i>` : ''}
                   </button>`).join('')}
               </nav>
               <div class="clk-rail__foot">${icon('shield', 12)} Local only</div>
@@ -512,7 +460,14 @@ export default {
           ${ringHTML()}
         </div>`;
       updateDynamic();
-      root.querySelector('#clk-main')?.classList.add('is-enter');
+      if (animate) {
+        const main = root.querySelector('#clk-main');
+        if (main) {
+          main.classList.remove('is-enter');
+          void main.offsetWidth;
+          main.classList.add('is-enter');
+        }
+      }
     };
 
     function nowLine() {
@@ -525,33 +480,33 @@ export default {
     const startTimer = () => {
       const ms = (timerDraft.minutes * 60 + timerDraft.seconds) * 1000;
       if (ms <= 0) return;
-      state.timer = { endsAt: Date.now() + ms, remainingMs: ms, running: true, totalMs: ms, label: 'Timer' };
-      timerDone = false;
-      ctx.host.persist();
+      state.timers = state.timers.filter((t) => !t.done);
+      state.timers.push({ id: uid('timer'), label: 'Timer', endsAt: Date.now() + ms, remainingMs: ms, running: true, totalMs: ms, done: false });
+      ctx.host.timersChanged?.();
       render();
     };
-    const pauseTimer = () => {
-      const t = state.timer;
+    const pauseTimer = (id) => {
+      const t = state.timers.find((x) => x.id === id);
+      if (!t) return;
       t.remainingMs = Math.max(0, t.endsAt - Date.now());
       t.running = false;
       t.endsAt = 0;
-      ctx.host.persist();
+      ctx.host.timersChanged?.();
       render();
     };
-    const resumeTimer = () => {
-      const t = state.timer;
+    const resumeTimer = (id) => {
+      const t = state.timers.find((x) => x.id === id);
+      if (!t) return;
       const ms = Math.max(1000, t.remainingMs);
       t.endsAt = Date.now() + ms;
       t.running = true;
-      timerDone = false;
-      ctx.host.persist();
+      t.done = false;
+      ctx.host.timersChanged?.();
       render();
     };
-    const resetTimer = () => {
-      state.timer = { endsAt: 0, remainingMs: 0, running: false, totalMs: 0, label: 'Timer' };
-      timerDone = false;
-      timerDraft = { minutes: 5, seconds: 0 };
-      ctx.host.persist();
+    const removeTimer = (id) => {
+      state.timers = state.timers.filter((x) => x.id !== id);
+      ctx.host.timersChanged?.();
       render();
     };
 
@@ -560,9 +515,9 @@ export default {
     const onClick = (event) => {
       const t = event.target;
       const tabBtn = t.closest('[data-clk-tab]');
-      if (tabBtn) { tab = tabBtn.dataset.clkTab; render(); return; }
+      if (tabBtn) { tab = tabBtn.dataset.clkTab; render({ animate: true }); return; }
       const go = t.closest('[data-clk-goto]');
-      if (go) { tab = go.dataset.clkGoto; render(); return; }
+      if (go) { tab = go.dataset.clkGoto; render({ animate: true }); return; }
 
       // Ringing
       if (t.closest('[data-clk-stopring]')) { stopRinging(); render(); return; }
@@ -609,9 +564,9 @@ export default {
           const days = [...picker.days].sort((a, b) => a - b);
           if (picker.id) {
             const a = state.alarms.find((x) => x.id === picker.id);
-            if (a) { a.time = time; a.days = days; a.label = picker.label || 'Alarm'; a.enabled = true; a.snoozeUntil = 0; }
+            if (a) { a.time = time; a.days = days; a.label = picker.label || 'Alarm'; a.enabled = true; a.snoozeUntil = 0; a.createdAt = Date.now(); }
           } else {
-            state.alarms.push({ id: uid('alarm'), time, days, label: picker.label || 'Alarm', enabled: true, snoozeUntil: 0 });
+            state.alarms.push({ id: uid('alarm'), time, days, label: picker.label || 'Alarm', enabled: true, snoozeUntil: 0, createdAt: Date.now() });
           }
           picker = null;
           ctx.host.persist();
@@ -655,7 +610,6 @@ export default {
       const presetBtn = t.closest('[data-clk-preset]');
       if (presetBtn) {
         timerDraft = { minutes: Number(presetBtn.dataset.clkPreset) || 5, seconds: 0 };
-        timerDone = false;
         render();
         return;
       }
@@ -667,17 +621,19 @@ export default {
         } else {
           timerDraft.seconds = (timerDraft.seconds + dir + 60) % 60;
         }
-        timerDone = false;
         render();
         return;
       }
+      const pauseBtn = t.closest('[data-clk-timer-pause]');
+      if (pauseBtn) { pauseTimer(pauseBtn.dataset.clkTimerPause); return; }
+      const resumeBtn = t.closest('[data-clk-timer-resume]');
+      if (resumeBtn) { resumeTimer(resumeBtn.dataset.clkTimerResume); return; }
+      const removeBtn = t.closest('[data-clk-timer-remove]');
+      if (removeBtn) { removeTimer(removeBtn.dataset.clkTimerRemove); return; }
       const timerAct = t.closest('[data-clk-timer]');
       if (timerAct) {
         const act = timerAct.dataset.clkTimer;
         if (act === 'start') startTimer();
-        else if (act === 'pause') pauseTimer();
-        else if (act === 'resume') resumeTimer();
-        else if (act === 'reset') resetTimer();
         return;
       }
 
@@ -712,16 +668,25 @@ export default {
           arc.setAttribute('stroke-dashoffset', String((326.73 * (1 - frac)).toFixed(2)));
         }
       }
-      if (tab === 'timer' && state.timer.running) {
-        const el = root.querySelector('#clk-timer-time');
-        const remain = timerRemaining();
-        if (el) el.textContent = fmtCountdown(remain);
-        const arc = root.querySelector('.clk-ring-fg--timer');
-        if (arc) arc.setAttribute('stroke-dashoffset', String((326.73 * (1 - Math.max(0, Math.min(1, remain / timerTotal())))).toFixed(2)));
+      if (tab === 'timer') {
+        const running = runningTimers();
+        const focus = running[0] || state.timers.find((x) => !x.running && !x.done && Number(x.remainingMs) > 0) || null;
+        if (focus) {
+          const remain = timerLeft(focus);
+          const el = root.querySelector('#clk-timer-time');
+          if (el) el.textContent = fmtCountdown(remain);
+          const total = Math.max(1, Number(focus.totalMs) || remain || 1);
+          const arc = root.querySelector('.clk-ring-fg--timer');
+          if (arc) arc.setAttribute('stroke-dashoffset', String((326.73 * (1 - Math.max(0, Math.min(1, remain / total)))).toFixed(2)));
+        }
+        state.timers.forEach((tm) => {
+          const cell = root.querySelector(`[data-clk-timer-left="${tm.id}"]`);
+          if (cell) cell.textContent = tm.done ? 'Done' : `${fmtCountdown(timerLeft(tm))}${tm.running ? '' : ' · Paused'}`;
+        });
       }
-      if (tab === 'clock' && !picker && !ringing && state.timer.running) {
+      if (tab === 'clock' && !picker && !ringing && runningTimers().length) {
         const chip = root.querySelector('[data-clk-goto="timer"]');
-        if (chip) chip.innerHTML = `${icon('timer', 13)} Timer ${fmtCountdown(timerRemaining())}`;
+        if (chip) chip.innerHTML = `${icon('timer', 13)} Timer ${fmtCountdown(timerLeft(runningTimers()[0]))}`;
       }
     };
 
@@ -743,12 +708,11 @@ export default {
       destroy() {
         window.clearInterval(tickTimer);
         window.clearTimeout(saveTimer);
-        window.clearTimeout(timerDoneTimer);
         stopRinging();
         root.removeEventListener('click', onClick);
         document.removeEventListener('keydown', onKey);
-        if (state.timer.running) state.timer.remainingMs = Math.max(0, state.timer.endsAt - Date.now());
-        ctx.host.persist();
+        state.timers.forEach((tm) => { if (tm.running) tm.remainingMs = Math.max(0, tm.endsAt - Date.now()); });
+        ctx.host.timersChanged?.();
       },
     };
   },
