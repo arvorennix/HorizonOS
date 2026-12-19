@@ -1,6 +1,6 @@
 /* HorizonOS V1 — offline cache-first Service Worker */
-const CACHE_NAME = 'horizon-os-shell-v5';
-const DATA_CACHE = 'horizon-os-data-v5';
+const CACHE_NAME = 'horizon-os-shell-v6';
+const DATA_CACHE = 'horizon-os-data-v6';
 
 const APP_SHELL = [
   './',
@@ -10,6 +10,15 @@ const APP_SHELL = [
   './css/glass-m3.css',
   './css/faces.css',
   './css/apps.css',
+  './css/shell.css',
+  './css/weather.css',
+  './css/news.css',
+  './css/games.css',
+  './css/devkit.css',
+  './css/clock.css',
+  './css/tips.css',
+  './css/widget-board.css',
+  './css/settings.css',
   './js/theme-engine.js',
   './js/rotation-engine.js',
   './js/faces.js',
@@ -17,10 +26,10 @@ const APP_SHELL = [
   './js/app.js',
   './apps/shared.js',
   './apps/registry.js',
+  './apps/m3-slider.js',
   './apps/app-store/app.js',
   './apps/calendar/app.js',
   './apps/camera/app.js',
-  './apps/capture/app.js',
   './apps/clock/app.js',
   './apps/customizer/app.js',
   './apps/dev-kit/app.js',
@@ -35,14 +44,13 @@ const APP_SHELL = [
   './apps/reminders/app.js',
   './apps/return/app.js',
   './apps/settings/app.js',
-  './apps/stack-editor/app.js',
   './apps/tips/app.js',
   './apps/weather/app.js',
   './apps/widget-board/app.js',
   './apps/icons/app-store.png',
+  './apps/icons/launchpad.png',
   './apps/icons/calendar.png',
   './apps/icons/camera.png',
-  './apps/icons/capture.png',
   './apps/icons/clock.png',
   './apps/icons/customizer.png',
   './apps/icons/dev-kit.png',
@@ -57,7 +65,6 @@ const APP_SHELL = [
   './apps/icons/reminders.png',
   './apps/icons/return.png',
   './apps/icons/settings.png',
-  './apps/icons/stack-editor.png',
   './apps/icons/tips.png',
   './apps/icons/weather.png',
   './apps/icons/widget-board.png',
@@ -68,6 +75,12 @@ const APP_SHELL = [
   './assets/art/cover-rain.svg',
   './assets/art/cover-ember.svg',
   './assets/art/cover-tide.svg',
+  './assets/weather/clear-day.png',
+  './assets/weather/clear-night.png',
+  './assets/weather/cloudy.png',
+  './assets/weather/rain.png',
+  './assets/weather/snow.png',
+  './assets/weather/storm.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png'

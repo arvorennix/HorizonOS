@@ -6,8 +6,8 @@
  * - Touch/interaction pauses progression for exactly 5 seconds, then resumes.
  * - Lock to one face; unlock resumes cycling from the start.
  * - Progress resets to 0 on every face change.
- * - Segmented progress dock; hold the dock for the face switcher, swipe up
- *   on the dock to open the launchpad.
+ * - Segmented progress dock; hold the dock for the stack switcher. The
+ *   launchpad opens only from its own icon in the app dock.
  */
 
 export const DEFAULT_DURATION = 60;
@@ -319,7 +319,8 @@ export class RotationEngine {
       if (!start || start.id !== event.pointerId) return;
       const dx = event.clientX - start.x;
       const dy = event.clientY - start.y;
-      if (!this._dockGesture && dy < -28 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+      // Only the dock's own up-swipe opens the launchpad. The progress bar never does.
+      if (this.onLaunchpad && !this._dockGesture && dy < -28 && Math.abs(dy) > Math.abs(dx) * 1.2) {
         this._dockGesture = 'launchpad';
         window.clearTimeout(this._longTimer);
         this._longTimer = 0;
@@ -331,9 +332,8 @@ export class RotationEngine {
         }
         return;
       }
-      // A mostly vertical upward drag is never cancelled — it is the start of
-      // the launchpad swipe. Any other drag past 14px cancels the press.
-      if (Math.hypot(dx, dy) > 14 && !(dy < 0 && Math.abs(dy) > Math.abs(dx) * 0.6)) {
+      // Any drag past 14px cancels the hold-to-open press.
+      if (Math.hypot(dx, dy) > 14) {
         window.clearTimeout(this._longTimer);
         this._longTimer = 0;
         this._longStart = null;

@@ -20,6 +20,7 @@ import {
   WeatherService,
   PhotoStore,
   SoundscapeEngine,
+  weatherSceneHTML,
   NewsService,
   formatPhotoDate,
   convertTemp,
@@ -30,6 +31,10 @@ import {
 } from './faces.js';
 import { APPS, getApp, APP_MAP } from '../apps/registry.js';
 import { attachM3Sliders, m3Slider, paintM3Slider } from '../apps/m3-slider.js';
+import {
+  SoundFX, DEFAULT_SOUNDS, ALERT_SOUNDS, RINGTONE_SOUNDS, ALERT_KINDS, RING_KINDS,
+  pickAlertName, pickRingtoneName,
+} from './sound-fx.js';
 
 const STORAGE_KEY = 'horizonos-v2-state';
 const CHROME_IDLE_MS = 5000;
@@ -62,7 +67,9 @@ const DEFAULT_STATE = {
   notes: [],
   reminders: [],
   alarms: [],
+  timers: [],
   timer: { endsAt: 0, remainingMs: 0, running: false, totalMs: 0, label: 'Timer' },
+  sounds: { ...DEFAULT_SOUNDS },
   notifications: [],
   calendar: { seeded: false, events: [] },
   games: { ttt: { x: 0, o: 0, draw: 0 }, stats: { played: 0, wins: 0, losses: 0, draws: 0 }, scores: {}, achievements: [], playedGames: {}, recent: [] },
@@ -151,19 +158,12 @@ const fmTypes = document.getElementById('fm-types');
 const fmDone = document.getElementById('fm-done');
 const fmCustomize = document.getElementById('fm-customize');
 const fmAdd = document.getElementById('fm-add');
-const fmAddPanel = document.getElementById('fm-add-panel');
-const fmAddList = document.getElementById('fm-add-list');
-const fmAddCount = document.getElementById('fm-add-count');
-const fmAddLimit = document.getElementById('fm-add-limit');
-
 const launchpadEl = document.getElementById('launchpad');
 const launchpadGrid = document.getElementById('launchpad-grid');
 const lpClock = document.getElementById('lp-clock');
-const lpClose = document.getElementById('lp-close');
 const lpSearch = document.getElementById('launchpad-search');
 const lpSearchClear = document.getElementById('lp-search-clear');
 const lpEmpty = document.getElementById('lp-empty');
-const lpCount = document.getElementById('lp-count');
 const lpSearchIcon = document.getElementById('lp-search-icon');
 const appDock = document.getElementById('app-dock');
 const dockDrop = document.getElementById('dock-drop');
@@ -187,7 +187,6 @@ const appSurface = document.getElementById('app-surface');
 const appBackdrop = document.getElementById('app-backdrop');
 const appWindow = document.getElementById('app-window');
 const appSplash = document.getElementById('app-splash');
-const appSplashInner = appSplash.querySelector('.app-splash__inner') || appSplash;
 const appSplashIconWrap = document.getElementById('app-splash-icon-wrap');
 const appSplashIcon = document.getElementById('app-splash-icon');
 const appSplashName = document.getElementById('app-splash-name');
@@ -221,6 +220,15 @@ const pfExit = document.getElementById('pf-exit');
 
 const nightTimeEl = document.getElementById('night-clock-time');
 const nightDateEl = document.getElementById('night-clock-date');
+
+const islandInner = document.getElementById('island-inner');
+const timerScrim = document.getElementById('timer-scrim');
+const timerFinalEl = document.getElementById('timer-final');
+const timerFinalLabel = document.getElementById('timer-final-label');
+const timerFinalCount = document.getElementById('timer-final-count');
+const timerFinalArc = document.getElementById('timer-final-arc');
+const timerFinalNote = document.getElementById('timer-final-note');
+const timerFinalStop = document.getElementById('timer-final-stop');
 
 /* ==========================================================================
    State persistence
@@ -359,6 +367,7 @@ function loadState() {
       ? loaded.alarms.filter((a) => a && typeof a === 'object' && /^([01]\d|2[0-3]):[0-5]\d$/.test(String(a.time || ''))).slice(0, 20).map((a, i) => ({
           id: String(a.id || `alarm-restored-${i}`), time: String(a.time), label: String(a.label || 'Alarm').slice(0, 40),
           days: Array.isArray(a.days) ? a.days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) : [], enabled: a.enabled !== false,
+          createdAt: Number(a.createdAt) || 0, snoozeUntil: Number(a.snoozeUntil) || 0,
         }))
       : [];
     const tm = loaded.timer && typeof loaded.timer === 'object' ? loaded.timer : {};
@@ -367,6 +376,31 @@ function loadState() {
       running: !!tm.running, totalMs: Math.max(0, Number(tm.totalMs) || 0), label: String(tm.label || 'Timer').slice(0, 30),
     };
     if (timer.running && timer.endsAt && timer.endsAt <= Date.now()) { timer.running = false; timer.endsAt = 0; timer.remainingMs = 0; }
+    const timers = (Array.isArray(loaded.timers) ? loaded.timers : [])
+      .filter((t) => t && typeof t === 'object')
+      .slice(0, 12)
+      .map((t, i) => {
+        const running = !!t.running && Number(t.endsAt) > Date.now();
+        return {
+          id: String(t.id || `timer-restored-${i}`),
+          label: String(t.label || 'Timer').slice(0, 30),
+          running,
+          endsAt: running ? Number(t.endsAt) : 0,
+          remainingMs: running ? Math.max(0, Number(t.endsAt) - Date.now()) : Math.max(0, Number(t.remainingMs) || 0),
+          totalMs: Math.max(0, Number(t.totalMs) || 0),
+          done: !!t.done,
+        };
+      });
+    if (!timers.length && (timer.running || timer.remainingMs > 0)) {
+      timers.push({ id: 'timer-1', label: timer.label || 'Timer', running: timer.running, endsAt: timer.endsAt, remainingMs: timer.remainingMs, totalMs: timer.totalMs, done: false });
+    }
+    const sndRaw = loaded.sounds && typeof loaded.sounds === 'object' ? loaded.sounds : {};
+    const sounds = {
+      alert: pickAlertName(sndRaw.alert), calendar: pickAlertName(sndRaw.calendar),
+      reminders: pickAlertName(sndRaw.reminders), news: pickAlertName(sndRaw.news),
+      timer: pickRingtoneName(sndRaw.timer), alarm: pickRingtoneName(sndRaw.alarm),
+      keyboard: sndRaw.keyboard !== false,
+    };
     const notifications = Array.isArray(loaded.notifications)
       ? loaded.notifications.filter((n) => n && typeof n === 'object').slice(0, 30).map((n, i) => ({
           id: String(n.id || `notif-${i}`), app: String(n.app || 'system'), title: String(n.title || 'Notification').slice(0, 80),
@@ -392,7 +426,9 @@ function loadState() {
       notes: sanitizeNotes(loaded.notes),
       reminders: sanitizeReminders(loaded.reminders),
       alarms,
+      timers,
       timer,
+      sounds,
       notifications,
       calendar: sanitizeCalendar(loaded.calendar),
       games: {
@@ -463,8 +499,6 @@ function setUiPref(key, value) {
   if (key === 'scale' || key === 'glass' || key === 'motion') renderIsland();
 }
 
-function reopenLayoutHints() { try { renderIsland(); } catch (_) { /* ignore */ } }
-
 /* ==========================================================================
    Services
    ========================================================================== */
@@ -476,6 +510,16 @@ let night = null;
 const weather = new WeatherService();
 const news = new NewsService();
 const sound = new SoundscapeEngine();
+const sfx = new SoundFX({ getSettings: () => state });
+
+function setSound(key, value) {
+  if (ALERT_KINDS.includes(key)) state.sounds[key] = pickAlertName(value, DEFAULT_SOUNDS[key]);
+  else if (RING_KINDS.includes(key)) state.sounds[key] = pickRingtoneName(value, DEFAULT_SOUNDS[key]);
+  else if (key === 'keyboard') state.sounds.keyboard = !!value;
+  else return;
+  persist();
+  if (activeApp === 'settings' && appController?.refresh) appController.refresh();
+}
 
 let currentFace = null;
 let activeApp = null;
@@ -529,6 +573,11 @@ const host = {
   clearCaches: () => clearAppCaches(),
   notify: (appId, title, body) => pushNotification(appId, title, body),
   openClock: (tab = 'alarms') => openApp('clock', null, { tab }),
+  setSound: (key, value) => setSound(key, value),
+  previewSound: (key) => sfx.preview(key),
+  startRing: (kind = 'alarm') => sfx.startRing(kind),
+  stopRing: () => sfx.stopRing(),
+  timersChanged: () => { syncPrimaryTimer(); persist(); tickTimers(); renderIsland(); },
 };
 
 /* ==========================================================================
@@ -704,12 +753,12 @@ function effectiveDurationMs(faceId) {
 /* ==========================================================================
    Face activation
    ========================================================================== */
-function applyFace(id, { source = 'init' } = {}) {
+function applyFace(id, { source = 'init', force = false } = {}) {
   const stack = stackById(id) || state.stacks[0];
   if (!stack) return;
   const type = stack.type;
   if (!controllers.has(type)) return;
-  if (currentFace === stack.id) {
+  if (currentFace === stack.id && !force) {
     controllers.get(type).setVariant?.(stack.variant);
     refreshTheme();
     return;
@@ -717,9 +766,11 @@ function applyFace(id, { source = 'init' } = {}) {
   const prevType = stackType(currentFace);
   controllers.forEach((controller, typeId) => {
     const isActive = typeId === type;
+    const wasActive = controller.el.classList.contains('is-active');
     controller.el.classList.toggle('is-active', isActive);
     controller.el.setAttribute('aria-hidden', isActive ? 'false' : 'true');
-    if (typeId === prevType) controller.setActive(false);
+    if (wasActive && !isActive) controller.setActive(false);
+    else if (typeId === prevType && !force && isActive) controller.setActive(false);
     if (isActive) { controller.setVariant?.(stack.variant); controller.setActive(true); }
   });
   currentFace = stack.id;
@@ -748,17 +799,7 @@ function applyFace(id, { source = 'init' } = {}) {
 let chromeTimer = 0;
 let islandLogical = 'hidden'; // hidden | prompt | locked | unlock | lockonly
 let islandTimer = 0;
-let islandShownView = 'hidden';
 let islandFrame = 0;
-
-function measureIslandView(view) {
-  if (view === 'hidden') {
-    const lock = islandViews.lockonly;
-    return { w: lock.offsetWidth || Math.round(44 * uiScale), h: lock.offsetHeight || Math.round(44 * uiScale) };
-  }
-  const el = islandViews[view];
-  return { w: el.offsetWidth, h: el.offsetHeight };
-}
 
 function setIslandBox(w, h) {
   islandEl.style.width = `${Math.max(1, Math.round(w))}px`;
@@ -818,11 +859,39 @@ function nextAlarmInfo() {
       const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + add, h, m, 0, 0);
       if (d.getTime() <= now.getTime() + 1000) continue;
       if (Array.isArray(a.days) && a.days.length && !a.days.includes(d.getDay())) continue;
-      if (!best || d.getTime() < best.when) best = { alarm: a, when: d };
+      const recent = Number(a.createdAt) || 0;
+      // Closest alarm wins; if two alarms fire at the same time, the newest one shows.
+      if (!best || d.getTime() < best.when.getTime() || (d.getTime() === best.when.getTime() && recent > best.recent)) {
+        best = { alarm: a, when: d, recent };
+      }
       break;
     }
   }
   return best;
+}
+
+/** Running timers, the one closest to finishing first. */
+function runningTimers() {
+  return (state.timers || []).filter((t) => t && t.running && Number(t.endsAt) > 0).sort((a, b) => a.endsAt - b.endsAt);
+}
+
+function nextEndingTimer() {
+  return runningTimers()[0] || null;
+}
+
+/** Mirror the nearest timer into state.timer for older stack previews. */
+function syncPrimaryTimer() {
+  if (!Array.isArray(state.timers)) state.timers = [];
+  const running = runningTimers();
+  const paused = state.timers.find((t) => t && !t.running && !t.done && Number(t.remainingMs) > 0);
+  const src = running[0] || paused || null;
+  state.timer = src ? {
+    endsAt: src.running ? src.endsAt : 0,
+    remainingMs: src.running ? Math.max(0, src.endsAt - Date.now()) : Math.max(0, Number(src.remainingMs) || 0),
+    running: !!src.running,
+    totalMs: Number(src.totalMs) || 0,
+    label: src.label || 'Timer',
+  } : { endsAt: 0, remainingMs: 0, running: false, totalMs: 0, label: 'Timer' };
 }
 
 function todayIso(d = new Date()) {
@@ -832,15 +901,15 @@ function todayIso(d = new Date()) {
 /** Next live activity for the island and Control Center: timer, alarm, event, reminder. */
 function getLiveActivity() {
   const now = Date.now();
-  const timer = state.timer;
-  if (timer && timer.running) {
+  const timer = nextEndingTimer();
+  if (timer) {
     const left = Math.max(0, Math.ceil((timer.endsAt - now) / 1000));
-    return { kind: 'timer', icon: 'timer', title: timer.label || 'Timer', sub: formatClock(left) };
+    return { kind: 'timer', id: timer.id, icon: 'timer', title: timer.label || 'Timer', sub: formatClock(left) };
   }
   const alarm = nextAlarmInfo();
   if (alarm && alarm.when.getTime() - now < 18 * 3600 * 1000) {
     const h = alarm.when.getHours() % 12 || 12;
-    return { kind: 'alarm', icon: 'alarm', title: alarm.alarm.label || 'Alarm', sub: `${h}:${pad2(alarm.when.getMinutes())} ${alarm.when.getHours() >= 12 ? 'PM' : 'AM'}` };
+    return { kind: 'alarm', id: alarm.alarm.id, icon: 'alarm', title: alarm.alarm.label || 'Alarm', sub: `${h}:${pad2(alarm.when.getMinutes())} ${alarm.when.getHours() >= 12 ? 'PM' : 'AM'}` };
   }
   const d = new Date();
   const iso = todayIso(d);
@@ -850,39 +919,22 @@ function getLiveActivity() {
   if (nextEv) {
     const [h, m] = nextEv.time.split(':').map(Number);
     const diff = h * 60 + m - nowMin;
-    return { kind: 'event', icon: 'calendar', title: nextEv.title, sub: diff <= 90 ? `in ${diff < 1 ? '1 min' : diff + ' min'}` : `${h % 12 || 12}:${pad2(m)} ${h >= 12 ? 'PM' : 'AM'}` };
+    return { kind: 'event', id: nextEv.id, icon: 'calendar', title: nextEv.title, sub: diff <= 90 ? `in ${diff < 1 ? '1 min' : diff + ' min'}` : `${h % 12 || 12}:${pad2(m)} ${h >= 12 ? 'PM' : 'AM'}` };
   }
   const rem = (state.reminders || []).find((r) => !r.done);
-  if (rem) return { kind: 'reminder', icon: 'bell', title: rem.text, sub: 'Reminder' };
+  if (rem) return { kind: 'reminder', id: rem.id, icon: 'bell', title: rem.text, sub: 'Reminder' };
   return null;
 }
 
+/** The island holds every live part at once: music, live activity, and stack controls. */
 function activeIslandViews() {
-  if (overlayOpen()) return [];
+  if (overlayOpen() || timerFinal.active) return [];
   if (night && night.active && !night.awake) return [];
-  const musicOn = islandMusicVisible();
-  const logical = islandLogical !== 'hidden' ? islandLogical : null;
-  const live = getLiveActivity();
   const parts = [];
-  if (musicOn && logical) parts.push('music', logical);
-  else if (musicOn && live) parts.push('music', 'live');
-  else if (musicOn) parts.push('music');
-  else if (logical) parts.push(logical);
-  else if (live) parts.push('live');
+  if (islandMusicVisible()) parts.push('music');
+  if (getLiveActivity()) parts.push('live');
+  if (islandLogical !== 'hidden') parts.push(islandLogical);
   return parts;
-}
-
-function measureIslandCombo(parts) {
-  if (!parts.length) return { ...measureIslandView('hidden'), gap: 0 };
-  const gap = Math.round(18 * uiScale);
-  let w = 0;
-  let h = 0;
-  parts.forEach((p, i) => {
-    const m = measureIslandView(p);
-    w += m.w + (i ? gap : 0);
-    h = Math.max(h, m.h);
-  });
-  return { w, h, gap };
 }
 
 function renderIsland() {
@@ -896,8 +948,8 @@ function renderIsland() {
 
   const live = parts.includes('live') ? getLiveActivity() : null;
   if (live) {
-    islandLiveTitle.textContent = live.title;
-    islandLiveSub.textContent = live.sub;
+    if (islandLiveTitle.textContent !== live.title) islandLiveTitle.textContent = live.title;
+    if (islandLiveSub.textContent !== live.sub) islandLiveSub.textContent = live.sub;
     const key = `${live.kind}:${live.icon}`;
     if (islandLiveBadge.dataset.kind !== key) {
       islandLiveBadge.dataset.kind = key;
@@ -911,18 +963,18 @@ function renderIsland() {
     el.setAttribute('aria-hidden', on ? 'false' : 'true');
     const interactive = name === 'music' || name === 'live' || name === 'locked' || name === 'lockonly' || name === 'unlock';
     el.tabIndex = on && interactive ? 0 : -1;
-    el.style.left = '';
     el.classList.remove('is-divided');
   });
 
   islandUnlockBtn.classList.toggle('is-visible', parts.includes('unlock'));
   const musicOn = parts.includes('music');
-  islandEl.classList.toggle('is-music-playing', !!(musicOn && sound.getState().playing && !sound.getState().muted));
-  islandEl.classList.toggle('is-composite', parts.length > 1);
   const st = sound.getState();
+  islandEl.classList.toggle('is-music-playing', !!(musicOn && st.playing && !st.muted));
+  islandEl.classList.toggle('is-composite', parts.length > 1);
   if (st.track && Array.isArray(st.track.bars)) {
     const bars = islandBars.querySelectorAll('i');
-    st.track.bars.forEach((color, i) => { if (bars[i]) bars[i].style.setProperty('--bar', color); });
+    const colors = st.track.bars;
+    bars.forEach((bar, i) => bar.style.setProperty('--bar', colors[i % colors.length]));
   }
   islandMusicBtn.setAttribute('aria-label', `Now playing: ${st.track.title}. Open player`);
 
@@ -939,44 +991,145 @@ function renderIsland() {
     islandFaceGlyph.innerHTML = icon(meta.icon, 15, 2);
   }
 
+  islandEl.style.setProperty('--island-gap', `${Math.round(16 * uiScale)}px`);
+  parts.forEach((p, i) => { if (i > 0) islandViews[p].classList.add('is-divided'); });
+
+  const measure = () => Math.max(1, Math.round(islandInner.scrollWidth || islandInner.getBoundingClientRect().width));
+  const measureH = () => Math.max(1, Math.round(islandInner.offsetHeight || islandInner.getBoundingClientRect().height || 44 * uiScale));
   window.cancelAnimationFrame(islandFrame);
   if (visible) {
-    const combo = measureIslandCombo(parts);
-    islandEl.style.setProperty('--island-gap', `${combo.gap}px`);
-    let x = 0;
-    parts.forEach((p, i) => {
-      if (i > 0) {
-        islandViews[p].classList.add('is-divided');
-        x += combo.gap;
-      }
-      islandViews[p].style.left = `${Math.round(x)}px`;
-      x += measureIslandView(p).w;
-    });
     if (!wasVisible) {
-      const circle = measureIslandView('hidden');
-      setIslandBox(circle.w, circle.h);
-      islandShownView = view;
+      const circle = Math.round(44 * uiScale);
+      setIslandBox(circle, circle);
+      islandEl.classList.add('is-visible');
       islandFrame = window.requestAnimationFrame(() => {
-        islandEl.classList.add('is-visible');
         islandFrame = window.requestAnimationFrame(() => {
           if (activeIslandViews().join('+') !== view) return;
-          const next = measureIslandCombo(parts);
-          setIslandBox(next.w, next.h);
+          setIslandBox(measure(), measureH());
         });
       });
     } else {
-      islandShownView = view;
-      setIslandBox(combo.w, combo.h);
+      setIslandBox(measure(), measureH());
     }
   } else {
-    const circle = measureIslandView('hidden');
-    islandShownView = 'hidden';
-    const fromPill = !!prevView && prevView !== 'hidden' && prevView !== 'lockonly';
+    const circle = Math.round(44 * uiScale);
+    const fromPill = !!prevView && prevView !== 'hidden';
     islandEl.classList.toggle('is-hiding-from-pill', fromPill);
     islandEl.classList.remove('is-visible');
-    setIslandBox(circle.w, circle.h);
+    setIslandBox(circle, circle);
   }
 }
+
+/* ==========================================================================
+   Timer final countdown: the last 10 seconds take over from the island
+   ========================================================================== */
+const timerFinal = { active: false, ringing: false, id: null, label: '' };
+
+function setTimerFinalVisible(show) {
+  app.dataset.timerFinal = show ? 'true' : 'false';
+  timerFinalEl.setAttribute('aria-hidden', show ? 'false' : 'true');
+  timerScrim.setAttribute('aria-hidden', show ? 'false' : 'true');
+}
+
+function updateTimerFinal(remainMs) {
+  const rem = Math.max(0, remainMs);
+  const text = String(Math.max(0, Math.ceil(rem / 1000)));
+  if (timerFinalCount.textContent !== text) timerFinalCount.textContent = text;
+  const prog = clamp01(rem / 10000);
+  timerFinalArc.style.strokeDashoffset = (326.73 * (1 - prog)).toFixed(2);
+}
+
+function showTimerFinal(timer, remainMs) {
+  const first = !timerFinal.active;
+  timerFinal.active = true;
+  timerFinal.ringing = false;
+  timerFinal.id = timer.id;
+  timerFinal.label = timer.label || 'Timer';
+  timerFinalStop.hidden = true;
+  timerFinalNote.textContent = 'seconds left';
+  timerFinalEl.classList.remove('is-ringing');
+  timerFinalLabel.textContent = timerFinal.label;
+  setTimerFinalVisible(true);
+  updateTimerFinal(remainMs);
+  if (first) {
+    try {
+      timerFinalEl.animate([
+        { transform: 'scale(0.2)', opacity: 0.35 },
+        { transform: 'scale(1.03)', opacity: 1, offset: 0.72 },
+        { transform: 'scale(1)', opacity: 1 },
+      ], { duration: 620, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)' });
+    } catch (_) { /* no WAAPI */ }
+    renderIsland();
+  }
+}
+
+function exitTimerFinal() {
+  if (!timerFinal.active) return;
+  timerFinal.active = false;
+  timerFinal.ringing = false;
+  timerFinal.id = null;
+  timerFinalEl.classList.remove('is-ringing');
+  setTimerFinalVisible(false);
+  renderIsland();
+}
+
+function finishTimer(t) {
+  t.running = false;
+  t.endsAt = 0;
+  t.remainingMs = 0;
+  t.done = true;
+  syncPrimaryTimer();
+  persist();
+  if (isControlOpen()) renderControlCenter();
+  pushNotification('clock', 'Timer', `${t.label || 'Timer'} finished`, { silent: true });
+  timerFinal.active = true;
+  timerFinal.ringing = true;
+  timerFinal.id = t.id;
+  timerFinal.label = t.label || 'Timer';
+  timerFinalLabel.textContent = timerFinal.label;
+  timerFinalCount.textContent = '0';
+  timerFinalArc.style.strokeDashoffset = '326.73';
+  timerFinalNote.textContent = 'Time is up';
+  timerFinalStop.hidden = false;
+  timerFinalEl.classList.add('is-ringing');
+  setTimerFinalVisible(true);
+  sfx.startRing('timer');
+  renderIsland();
+  if (activeApp === 'clock') appController?.refresh?.();
+}
+
+function stopTimerFinal() {
+  sfx.stopRing();
+  timerFinalEl.classList.remove('is-ringing');
+  timerFinal.ringing = false;
+  state.timers.forEach((t) => { if (t.done) t.done = false; });
+  persist();
+  exitTimerFinal();
+  if (activeApp === 'clock') appController?.refresh?.();
+}
+
+function tickTimers() {
+  const now = Date.now();
+  const running = runningTimers();
+  for (const t of running) {
+    if (t.endsAt <= now) { finishTimer(t); return; }
+  }
+  const near = running[0];
+  if (!near) {
+    if (timerFinal.active && !timerFinal.ringing) exitTimerFinal();
+    return;
+  }
+  const rem = near.endsAt - now;
+  if (rem <= 10000) {
+    if (!timerFinal.active || timerFinal.id !== near.id) showTimerFinal(near, rem);
+    else if (!timerFinal.ringing) updateTimerFinal(rem);
+  } else if (timerFinal.active && !timerFinal.ringing) {
+    exitTimerFinal();
+  }
+}
+
+timerFinalStop.addEventListener('click', (event) => { event.stopPropagation(); stopTimerFinal(); });
+timerScrim.addEventListener('click', () => { if (timerFinal.active) stopTimerFinal(); });
 
 function showIslandPrompt() {
   window.clearTimeout(islandTimer);
@@ -1053,7 +1206,7 @@ rotation = new RotationEngine({
   onChange: (id, meta) => applyFace(id, meta),
   onStateChange: () => {},
   onLongPress: () => openManager(),
-  onLaunchpad: () => openLaunchpad('dock'),
+  onLaunchpad: null,
 });
 applyFace(rotation.currentId, { source: 'init' });
 
@@ -1300,7 +1453,6 @@ sound.onTick = (st) => { if (musicOpen()) renderMusicProgress(st); };
 const manager = {
   index: 0,
   lifted: false,
-  addOpen: false,
   reordering: null,
   pointer: null,
   dragX: 0,
@@ -1342,28 +1494,40 @@ function previewHTML(type, variant) {
     const cond = cur ? weatherCondition(cur.code, cur.isDay) : null;
     const temp = cur ? `${convertTemp(cur.temp, state.units?.temp === 'C' ? 'C' : 'F')}°` : '--°';
     if (type === 'modular') {
+      const compact = variant === 'compact';
       return `
-        <div class="fmp fmp--modular" data-variant="${escapeHTML(variant || 'widgets')}">
+        <div class="fmp fmp--modular${compact ? ' fmp--modular-compact' : ''}" data-variant="${escapeHTML(variant || 'widgets')}">
           <span class="fmp-mod fmp-mod--time"><strong>${h12}:${mm}</strong><small>${ampm}</small></span>
-          <span class="fmp-mod"><small>${dateShort.split(',')[0]}</small><strong>${now.getDate()}</strong></span>
+          ${compact ? '' : `<span class="fmp-mod"><small>${dateShort.split(',')[0]}</small><strong>${now.getDate()}</strong></span>`}
           <span class="fmp-mod"><small>${cond ? escapeHTML(cond.label) : 'Weather'}</small><strong>${temp}</strong></span>
           <span class="fmp-mod"><small>Reminders</small><strong>${(state.reminders || []).filter((r) => !r.done).length}</strong></span>
         </div>`;
     }
     if (type === 'calendar') {
-      const ev = (state.calendar?.events || []).filter((e) => e.date === todayIso(now)).slice(0, 2);
-      return `<div class="fmp fmp--calendar" data-variant="${escapeHTML(variant || 'day')}"><div class="fmp-cal__date"><small>${now.toLocaleDateString([], { weekday: 'long' })}</small><strong>${now.getDate()}</strong><span>${now.toLocaleDateString([], { month: 'long' })}</span></div><div class="fmp-list">${ev.length ? ev.map((e) => `<span><i>${escapeHTML(e.time || 'All day')}</i><b>${escapeHTML(e.title)}</b></span>`).join('') : '<span><b>No events today</b></span>'}</div></div>`;
+      const ev = (state.calendar?.events || []).filter((e) => e.date === todayIso(now)).slice(0, 3);
+      if (variant === 'agenda') {
+        return `<div class="fmp fmp--calendar fmp--calendar-agenda" data-variant="agenda"><div class="fmp-cal__head"><span class="sf-kicker">${icon('calendar', 12)} ${now.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</span><strong>${ev.length ? `${ev.length} event${ev.length === 1 ? '' : 's'}` : 'Free day'}</strong></div><div class="fmp-list fmp-list--agenda">${ev.length ? ev.map((e) => `<span><i>${escapeHTML(e.time || 'All day')}</i><b>${escapeHTML(e.title)}</b></span>`).join('') : '<span><b>No events today</b></span>'}</div></div>`;
+      }
+      return `<div class="fmp fmp--calendar" data-variant="${escapeHTML(variant || 'day')}"><div class="fmp-cal__date"><small>${now.toLocaleDateString([], { weekday: 'long' })}</small><strong>${now.getDate()}</strong><span>${now.toLocaleDateString([], { month: 'long' })}</span></div><div class="fmp-list">${ev.length ? ev.slice(0, 2).map((e) => `<span><i>${escapeHTML(e.time || 'All day')}</i><b>${escapeHTML(e.title)}</b></span>`).join('') : '<span><b>No events today</b></span>'}</div></div>`;
     }
     if (type === 'reminders') {
       const rem = (state.reminders || []).filter((r) => !r.done).slice(0, 3);
+      if (variant === 'focus') {
+        return `<div class="fmp fmp--reminders fmp--reminders-focus" data-variant="focus"><span class="sf-kicker">${icon('bell', 12)} ${rem.length ? `${rem.length} open` : 'Reminders'}</span><strong class="fmp-rem__big">${rem.length ? escapeHTML(rem[0].text) : 'All clear'}</strong><small>${rem.length > 1 ? `${rem.length - 1} more waiting` : 'One open reminder'}</small></div>`;
+      }
       return `<div class="fmp fmp--reminders" data-variant="${escapeHTML(variant || 'list')}"><span class="sf-kicker">Reminders</span>${rem.length ? rem.map((r) => `<span class="fmp-rem__row"><i></i><b>${escapeHTML(r.text)}</b></span>`).join('') : '<span class="fmp-rem__row"><i></i><b>All clear</b></span>'}</div>`;
     }
     if (type === 'notes') {
       const note = (state.notes || [])[0];
-      return `<div class="fmp fmp--notes" data-variant="${escapeHTML(variant || 'card')}"><span class="sf-kicker">Latest note</span><strong>${escapeHTML(note?.title || (note ? 'Untitled note' : 'No notes yet'))}</strong><p>${escapeHTML((note?.body || '').replace(/\s+/g, ' ').trim().slice(0, 84) || 'Notes you write appear here.')}</p></div>`;
+      return `<div class="fmp fmp--notes${variant === 'paper' ? ' fmp--notes-paper' : ''}" data-variant="${escapeHTML(variant || 'card')}"><span class="sf-kicker">Latest note</span><strong>${escapeHTML(note?.title || (note ? 'Untitled note' : 'No notes yet'))}</strong><p>${escapeHTML((note?.body || '').replace(/\s+/g, ' ').trim().slice(0, 84) || 'Notes you write appear here.')}</p></div>`;
     }
     const g = state.games || {};
     const st = g.stats || {};
+    if (variant === 'stats') {
+      const played = Math.max(0, Number(st.played) || 0);
+      const rate = played ? Math.round(((Number(st.wins) || 0) / played) * 100) : 0;
+      return `<div class="fmp fmp--gamecenter fmp--gamecenter-stats" data-variant="stats"><span class="sf-kicker">${icon('trophy', 12)} Game Center</span><div class="fmp-gc__row"><span><b>${st.wins || 0}</b><small>Wins</small></span><span><b>${played}</b><small>Played</small></span><span><b>${(g.achievements || []).length}</b><small>Trophies</small></span></div><div class="fmp-gc__meter"><i style="width:${rate}%"></i></div></div>`;
+    }
     return `<div class="fmp fmp--gamecenter" data-variant="${escapeHTML(variant || 'trophies')}"><span class="fmp-gc__trophy">${icon('trophy', 30, 1.7)}</span><strong>${st.wins || 0} wins</strong><small>${(g.achievements || []).length} trophies · ${st.played || 0} games played</small></div>`;
   }
   if (type === 'home') {
@@ -1379,8 +1543,12 @@ function previewHTML(type, variant) {
     const snap = photos.snapshot();
     const item = snap.current || snap.items[0];
     const minimal = variant === 'minimal';
+    const fx = Number.isFinite(Number(item?.focusX)) ? Number(item.focusX) : 0.5;
+    const fy = Number.isFinite(Number(item?.focusY)) ? Number(item.focusY) : 0.5;
+    const zoom = Number(item?.zoom) || 1.05;
     return `
       <div class="fmp fmp--photo${minimal ? ' fmp--photo-min' : ''}" style="background-image:url('${escapeHTML(item?.src || 'assets/art/dusk.svg')}')">
+        <span class="fmp-photo__img" aria-hidden="true" style="background-image:url('${escapeHTML(item?.src || 'assets/art/dusk.svg')}');background-position:${(fx * 100).toFixed(1)}% ${(fy * 100).toFixed(1)}%;transform:scale(${zoom.toFixed(3)})"></span>
         <span class="fmp-photo__shade"></span>
         <div class="fmp-photo__clock">
           ${minimal
@@ -1401,7 +1569,7 @@ function previewHTML(type, variant) {
     const v = variant || 'glass';
     return `
       <div class="fmp fmp--weather fmp--weather-${v} fmp-scene-${scene}">
-        <span class="fmp-wx__sky"></span>
+        ${weatherSceneHTML(scene)}
         <span class="fmp-wx__glow"></span>
         <div class="fmp-wx__main">
           <span class="fmp-wx__icon">${weatherIcon(cond.kind)}</span>
@@ -1451,7 +1619,7 @@ function buildManagerCards() {
         <div class="fm-card__inner">
           ${previewHTML(stack.type, variant)}
           <span class="fm-card__icon" aria-hidden="true">${icon(meta.icon, 20, 2)}</span>
-          ${active ? `<span class="fm-card__check" aria-label="Active stack">${icon('check', 13, 2.8)}</span>` : ''}
+          <span class="fm-card__check" aria-label="Active stack">${icon('check', 13, 2.8)}</span>
           <span class="fm-card__name">${escapeHTML(stackTitle(stack))}</span>
         </div>
       </div>`;
@@ -1482,8 +1650,11 @@ function layoutZoomCards() {
     card.style.pointerEvents = abs > 2 ? 'none' : 'auto';
     card.style.zIndex = String(20 - abs);
     card.style.filter = current ? 'none' : abs === 1 ? 'blur(1.1px)' : 'blur(2.4px)';
-    const drag = current ? manager.dragX : 0;
-    card.style.transform = `translate(-50%, -50%) translate3d(calc(${offset * 86}% + ${drag.toFixed(1)}px), 0, 0) rotate(${(offset * 4.5).toFixed(2)}deg) scale(${current ? 1 : abs === 1 ? 0.8 : 0.64})`;
+    // Every card follows the finger so the whole carousel glides instead of snapping.
+    const drag = manager.dragX;
+    const progress = Math.min(1, Math.abs(drag) / Math.max(1, fmStage.getBoundingClientRect().width * 0.5));
+    const sideScale = abs === 1 ? 0.8 + progress * 0.16 : 0.64 + progress * 0.1;
+    card.style.transform = `translate(-50%, -50%) translate3d(calc(${offset * 86}% + ${drag.toFixed(1)}px), 0, 0) rotate(${(offset * 4.5).toFixed(2)}deg) scale(${current ? 1 - progress * 0.04 : sideScale})`;
   });
 }
 
@@ -1544,11 +1715,8 @@ function renderManager() {
     return;
   }
 
-  const selectedType = selectedStack?.type || 'home';
-  const variants = FACE_VARIANTS[selectedType] || [];
-  const currentVariant = normalizeVariant(selectedType, selectedStack?.variant);
-  fmTypes.innerHTML = variants.length
-    ? `<span class="fm-types__label">${icon('layers', 13)} Style</span>${variants.map((v) => `<button class="fm-type-chip ripple-host${v.id === currentVariant ? ' is-active' : ''}" type="button" data-fm-variant="${escapeHTML(v.id)}" aria-pressed="${v.id === currentVariant}">${escapeHTML(v.label)}</button>`).join('')}`
+  fmTypes.innerHTML = selectedStack
+    ? `<button class="fm-edit-btn ripple-host" type="button" data-fm-edit>${icon('sliders', 15)}<span>Edit ${escapeHTML(stackTitle(selectedStack))}</span>${icon('chevronRight', 14)}</button>`
     : '';
 
   const canDelete = ids.length > 1;
@@ -1570,7 +1738,7 @@ function setManagerIndex(nextIndex, { select = true } = {}) {
   if (select && id && id !== currentFace) {
     rotation.goTo(id, { source: 'manager' });
   }
-  buildManagerCards();
+  // Keep the existing cards: their CSS transition carries them smoothly to the new slot.
   renderManager();
   return changed;
 }
@@ -1592,14 +1760,9 @@ function openManager(startId = currentFace, { dropIn = false } = {}) {
   const ids = enabledIds();
   manager.index = Math.max(0, ids.indexOf(startId));
   manager.lifted = false;
-  manager.addOpen = false;
   manager.reordering = null;
   manager.pointer = null;
   manager.dragX = 0;
-  fmAddPanel.classList.remove('is-open');
-  fmAddPanel.setAttribute('aria-hidden', 'true');
-  fmAdd.classList.remove('is-open');
-  fmAdd.setAttribute('aria-expanded', 'false');
   app.dataset.manager = 'open';
   managerEl.setAttribute('aria-hidden', 'false');
   buildManagerCards();
@@ -1622,7 +1785,6 @@ function openManager(startId = currentFace, { dropIn = false } = {}) {
 
 function closeManager(skipResume = false) {
   if (!isManagerOpen()) return;
-  closeAddPanel(true);
   window.clearTimeout(nudgeTimer);
   manager.lifted = false;
   manager.reordering = null;
@@ -1653,19 +1815,6 @@ function deleteManagerFace() {
   renderManager();
 }
 
-function closeAddPanel(skipManagerRefresh = false) {
-  manager.addOpen = false;
-  fmAddPanel.classList.remove('is-open');
-  fmAddPanel.setAttribute('aria-hidden', 'true');
-  fmAdd.classList.remove('is-open');
-  fmAdd.setAttribute('aria-expanded', 'false');
-  if (!skipManagerRefresh && isManagerOpen()) {
-    if (manager.reordering) { manager.reordering = null; }
-    buildManagerCards();
-    renderManager();
-  }
-}
-
 fmDone.addEventListener('click', () => closeManager());
 fmCustomize.addEventListener('click', () => {
   openApp('customizer', fmCustomize);
@@ -1676,18 +1825,9 @@ fmAdd.addEventListener('click', () => {
 });
 
 fmTypes.addEventListener('click', (event) => {
-  const chip = event.target.closest('[data-fm-variant]');
-  if (!chip || manager.reordering) return;
-  const ids = enabledIds();
-  const id = ids[manager.index];
-  if (!id) return;
-  setFaceVariant(id, chip.dataset.fmVariant);
-  buildManagerCards();
-  renderManager();
-  fmTrack.classList.remove('is-swapping');
-  void fmTrack.offsetWidth;
-  fmTrack.classList.add('is-swapping');
-  window.setTimeout(() => fmTrack.classList.remove('is-swapping'), 480);
+  if (!event.target.closest('[data-fm-edit]') || manager.reordering) return;
+  const id = enabledIds()[manager.index];
+  if (id) openStackEditor(id);
 });
 
 function enterReorder(cardId, pointerId, clientX) {
@@ -1697,7 +1837,6 @@ function enterReorder(cardId, pointerId, clientX) {
   manager.lifted = false;
   manager.dragX = 0;
   manager.pointer = null;
-  if (manager.addOpen) closeAddPanel(true);
   try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) { /* optional */ }
   buildManagerCards();
   renderManager();
@@ -1745,7 +1884,7 @@ function finishReorder() {
 }
 
 function managerPointerDown(event) {
-  if (!isManagerOpen() || manager.addOpen) return;
+  if (!isManagerOpen()) return;
   if (event.pointerType === 'mouse' && event.button !== 0) return;
   if (event.target.closest('button')) return;
   const cardEl = event.target.closest('.fm-card');
@@ -1778,11 +1917,12 @@ function managerPointerDown(event) {
   manager.pointer = p;
   try { fmStage.setPointerCapture(event.pointerId); } catch (_) { /* ignore */ }
   manager.dragX = 0;
+  fmTrack.classList.remove('is-dragging');
   fmTrack.querySelectorAll('.fm-card').forEach((c) => c.classList.remove('is-dragging-card'));
   if (ids.length > 1) {
     p.holdTimer = window.setTimeout(() => {
       if (manager.pointer !== p || p.moved || manager.lifted) return;
-      if (!isManagerOpen() || manager.addOpen) return;
+      if (!isManagerOpen()) return;
       enterReorder(p.cardId, p.id, p.x);
     }, HOLD_TO_REORDER_MS);
   }
@@ -1813,8 +1953,9 @@ function managerPointerMove(event) {
     const ids = enabledIds();
     const atEdge = (manager.index === 0 && dx > 0) || (manager.index === ids.length - 1 && dx < 0);
     const w = fmStage.getBoundingClientRect().width || 600;
-    const raw = dx * (atEdge ? 0.16 : 0.44);
-    manager.dragX = clampNumber(raw, -w * 0.42, w * 0.42);
+    const raw = dx * (atEdge ? 0.2 : 0.62);
+    manager.dragX = clampNumber(raw, -w * 0.5, w * 0.5);
+    fmTrack.classList.add('is-dragging');
     const cur = fmTrack.querySelector('.fm-card.is-current');
     if (cur) cur.classList.add('is-dragging-card');
     layoutZoomCards();
@@ -1831,13 +1972,14 @@ function managerPointerUp(event) {
   if (!p || p.id !== event.pointerId) return;
   manager.pointer = null;
   window.clearTimeout(p.holdTimer);
-  if (!isManagerOpen() || manager.addOpen) return;
+  if (!isManagerOpen()) return;
   const ids = enabledIds();
   const dx = event.clientX - p.x;
   const dy = event.clientY - p.y;
   const adx = Math.abs(dx);
   const ady = Math.abs(dy);
   manager.dragX = 0;
+  fmTrack.classList.remove('is-dragging');
 
   if (!p.moved || (adx < 10 && ady < 10)) {
     if (manager.lifted) {
@@ -1871,12 +2013,13 @@ function managerPointerUp(event) {
     return;
   }
 
-  // Fast flick or a clear drag switches cards; the carousel stays smooth mid-drag.
-  const flick = Math.abs(p.vx) > 0.34 && adx > 14;
-  if (adx >= 34 || flick) {
+  // Use the release velocity so a light flick carries the carousel with the finger.
+  const projected = dx + clampNumber(p.vx, -1.4, 1.4) * 130;
+  const stageW = fmStage.getBoundingClientRect().width || 600;
+  const threshold = Math.min(96, Math.max(46, stageW * 0.14));
+  if (adx >= 12 && Math.abs(projected) >= threshold) {
     manager.lifted = false;
-    const goNext = dx < 0 ? true : dx > 0 ? false : p.vx < 0;
-    const dir = goNext ? 1 : -1;
+    const dir = (projected < 0 ? 1 : -1);
     const nextIndex = manager.index + dir;
     if (nextIndex < 0 || nextIndex > ids.length - 1) {
       layoutZoomCards();
@@ -1898,6 +2041,7 @@ window.addEventListener('pointercancel', (event) => {
     window.clearTimeout(manager.pointer.holdTimer);
     manager.pointer = null;
     manager.dragX = 0;
+    fmTrack.classList.remove('is-dragging');
     layoutZoomCards();
   }
 });
@@ -1943,7 +2087,6 @@ function buildLaunchpad(query = lpSearch.value) {
       ${state.dock.includes(a.id) ? '<span class="lp-app__pin" aria-hidden="true"></span>' : ''}
     </button>`).join('');
   lpEmpty.hidden = list.length > 0;
-  lpCount.textContent = list.length ? `${list.length} apps` : '';
   lpSearchClear.hidden = !query;
 }
 
@@ -1969,25 +2112,27 @@ function openLaunchpad(originEl = null) {
   renderIsland();
   launchpadGrid.scrollTop = 0;
   try { launchpadEl.getAnimations({ subtree: false }).forEach((a) => a.cancel()); } catch (_) { /* ignore */ }
-  // Fly the app grid out of the Launchpad icon.
+  // Each app flies out of the Launchpad icon to its place on the grid, like iOS.
   const origin = (originEl && originEl.getBoundingClientRect ? originEl.getBoundingClientRect() : null) || dockButtonRect();
+  const ox = origin && origin.width ? origin.left + origin.width / 2 : window.innerWidth * 0.3;
+  const oy = origin && origin.width ? origin.top + origin.height / 2 : window.innerHeight;
   try {
-    launchpadGrid.getAnimations().forEach((a) => a.cancel());
-    const g = launchpadGrid.getBoundingClientRect();
-    if (origin && origin.width && g.width) {
-      const ox = origin.left + origin.width / 2;
-      const oy = origin.top + origin.height / 2;
-      const gx = g.left + g.width / 2;
-      const gy = g.top + g.height / 2;
-      const sc = Math.max(0.08, origin.width / g.width);
-      launchpadGrid.animate([
-        { transform: `translate(${(ox - gx).toFixed(1)}px, ${(oy - gy).toFixed(1)}px) scale(${sc.toFixed(3)})`, opacity: 0.1, filter: 'blur(6px)' },
-        { transform: 'translate(0, 0) scale(1)', opacity: 1, filter: 'blur(0)' },
-      ], { duration: 560, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)' });
-    }
-    ['.lp-head', '.lp-search', '.lp-foot'].forEach((sel, idx) => {
+    Array.from(launchpadGrid.querySelectorAll('.lp-app')).forEach((el) => {
+      el.getAnimations().forEach((a) => { try { a.cancel(); } catch (_) { /* ignore */ } });
+      const icon = el.querySelector('.lp-app__icon') || el;
+      const r = icon.getBoundingClientRect();
+      const dx = ox - (r.left + r.width / 2);
+      const dy = oy - (r.top + r.height / 2);
+      const idx = Number(el.style.getPropertyValue('--i')) || 0;
+      el.animate([
+        { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(0.14)`, opacity: 0 },
+        { transform: 'translate(0, 0) scale(1.04)', opacity: 1, offset: 0.78 },
+        { transform: 'translate(0, 0) scale(1)', opacity: 1 },
+      ], { duration: 560, delay: 40 + idx * 22, easing: 'cubic-bezier(0.16, 0.84, 0.24, 1)', fill: 'backwards' });
+    });
+    ['.lp-head', '.lp-search'].forEach((sel, idx) => {
       const el = launchpadEl.querySelector(sel);
-      if (el) el.animate([{ opacity: 0, transform: 'translateY(-10px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 60 + idx * 45, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)', fill: 'backwards' });
+      if (el) el.animate([{ opacity: 0, transform: 'translateY(-10px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 40 + idx * 45, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)', fill: 'backwards' });
     });
   } catch (_) { /* no WAAPI */ }
   window.requestAnimationFrame(() => {
@@ -1998,13 +2143,27 @@ function openLaunchpad(originEl = null) {
 
 function closeLaunchpad(skipResume = false) {
   if (!isLaunchpadOpen()) return;
-  try { launchpadGrid.getAnimations().forEach((a) => a.cancel()); } catch (_) { /* ignore */ }
+  // Apps fly back toward the dock icon as the Launchpad closes.
+  try {
+    const origin = dockButtonRect();
+    const ox = origin ? origin.left + origin.width / 2 : window.innerWidth * 0.3;
+    const oy = origin ? origin.top + origin.height / 2 : window.innerHeight;
+    Array.from(launchpadGrid.querySelectorAll('.lp-app')).forEach((el, i) => {
+      el.getAnimations().forEach((a) => { try { a.cancel(); } catch (_) { /* ignore */ } });
+      const icon = el.querySelector('.lp-app__icon') || el;
+      const r = icon.getBoundingClientRect();
+      el.animate([
+        { transform: 'translate(0, 0) scale(1)', opacity: 1 },
+        { transform: `translate(${(ox - (r.left + r.width / 2)).toFixed(1)}px, ${(oy - (r.top + r.height / 2)).toFixed(1)}px) scale(0.12)`, opacity: 0 },
+      ], { duration: 260, delay: Math.min(i, 40) * 4, easing: 'cubic-bezier(0.3, 0, 0.8, 0.15)', fill: 'forwards' });
+    });
+  } catch (_) { /* no WAAPI */ }
   app.dataset.launchpad = 'closing';
   window.clearTimeout(lpCloseAnim);
   lpCloseAnim = window.setTimeout(() => {
     app.dataset.launchpad = 'closed';
     launchpadEl.setAttribute('aria-hidden', 'true');
-  }, 260);
+  }, 300);
   launchpadEl.setAttribute('aria-hidden', 'true');
   closeSoftKeyboard();
   pinDrag = null;
@@ -2157,7 +2316,6 @@ launchpadEl.addEventListener('click', (event) => {
     buildLaunchpad('');
     return;
   }
-  if (event.target.closest('#lp-close')) { closeLaunchpad(); return; }
 });
 
 lpSearch.addEventListener('input', () => buildLaunchpad(lpSearch.value));
@@ -2230,7 +2388,8 @@ function resetAppSurface() {
   delete appSurface.dataset.dragY;
   appWindow.classList.remove('is-revealed');
   appWindow.style.transition = '';
-  appSplash.classList.remove('is-gone', 'is-centered', 'is-stuck');
+  appSplash.classList.remove('is-gone', 'is-centered', 'is-stuck', 'is-doing');
+  try { appSplash.getAnimations?.().forEach((a) => { try { a.cancel(); } catch (_) { /* ignore */ } }); } catch (_) { /* ignore */ }
   appSplash.style.transition = '';
   appSplash.style.opacity = '';
   appSplash.style.transform = '';
@@ -2338,7 +2497,8 @@ function openApp(id, originEl = null, options = null) {
   appSplashIcon.src = `apps/icons/${id}.png`;
   appSplashIcon.alt = '';
   appSplashName.textContent = def.name;
-  appSplashNote.textContent = sticky ? (def.splashNote || def.blurb || 'Not available yet') : (def.blurb || '');
+  // Launching shows the icon and name only — no description text.
+  appSplashNote.textContent = sticky ? (def.splashNote || def.blurb || 'Not available yet') : '';
   const targetSize = Math.max(76, Math.min(148 * uiScale, window.innerHeight * 0.31));
   appSplashIconWrap.style.width = `${Math.round(targetSize)}px`;
   appSplashIconWrap.style.height = `${Math.round(targetSize)}px`;
@@ -2351,7 +2511,7 @@ function openApp(id, originEl = null, options = null) {
   window.clearTimeout(islandTimer);
   renderIsland();
 
-  // FLIP the icon from its launch origin to the splash position.
+  // FLIP the icon from its launch origin, lift it up, then let it float while the app rises.
   const finalRect = appSplashIconWrap.getBoundingClientRect();
   const from = originRect || {
     left: window.innerWidth / 2 - targetSize * 0.25,
@@ -2365,10 +2525,11 @@ function openApp(id, originEl = null, options = null) {
   try {
     appRuntime.splashAnim = appSplashIconWrap.animate(
       [
-        { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${sc.toFixed(3)})`, borderRadius: '22%' },
-        { transform: 'translate(0px, -6px) scale(1)', borderRadius: '24%' },
+        { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${sc.toFixed(3)})`, borderRadius: '22%', offset: 0, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+        { transform: 'translate(0px, -20px) scale(1.09)', borderRadius: '26%', offset: 0.58, easing: 'cubic-bezier(0.3, 0, 0.2, 1)' },
+        { transform: 'translate(0px, -4px) scale(1)', borderRadius: '24%', offset: 1 },
       ],
-      { duration: 620, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)', fill: 'both' }
+      { duration: 760, fill: 'both' }
     );
   } catch (_) { /* no WAAPI */ }
 
@@ -2381,22 +2542,30 @@ function openApp(id, originEl = null, options = null) {
     return;
   }
 
+  // The app card rises into place behind the icon while the background fades in.
   appTimer(() => {
     appStage.classList.add('is-revealing');
     appWindow.classList.add('is-revealed');
     appWindow.setAttribute('aria-hidden', 'false');
     appSplash.classList.add('is-centered');
     appHomePill.classList.add('is-active');
-  }, 170);
+  }, 300);
+  appTimer(() => {
+    if (appRuntime.splashAnim) { try { appRuntime.splashAnim.cancel(); } catch (_) { /* ignore */ } appRuntime.splashAnim = null; }
+    appSplashIconWrap.style.transform = '';
+    appSplash.classList.add('is-doing');
+  }, 780);
+  // Splash and its backdrop wash out together, leaving the app on screen.
   appTimer(() => {
     appSplash.classList.add('is-gone');
-  }, 740);
+  }, 1080);
   appTimer(() => {
     appSplash.setAttribute('aria-hidden', 'true');
+    appSplash.classList.remove('is-doing');
     if (appRuntime.splashAnim) { try { appRuntime.splashAnim.cancel(); } catch (_) { /* ignore */ } appRuntime.splashAnim = null; }
     appSplashIconWrap.style.transform = '';
     try { appWindow.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
-  }, 1140);
+  }, 1550);
 }
 
 function finishSwipeClose() {
@@ -2607,6 +2776,7 @@ function startPictureFrameFromHost() {
 function prepareReturn() {
   persist();
   try { sound.pause(); } catch (_) { /* ignore */ }
+  try { sfx.stopAll(); } catch (_) { /* ignore */ }
   if (frameOpen()) closePictureFrame();
   if (activeApp) finishAppClose(true);
 }
@@ -2630,7 +2800,7 @@ async function clearAppCaches() {
   return true;
 }
 
-function pushNotification(appId, title, body) {
+function pushNotification(appId, title, body, opts = {}) {
   const n = {
     id: `n-${Date.now().toString(36)}-${Math.floor(Math.random() * 999)}`,
     app: String(appId || 'system'),
@@ -2642,6 +2812,11 @@ function pushNotification(appId, title, body) {
   state.notifications = state.notifications.slice(0, 30);
   persist();
   if (isControlOpen()) renderControlCenter();
+  if (!opts.silent) {
+    const id = String(appId || 'system');
+    const cat = id === 'calendar' ? 'calendar' : id === 'reminders' ? 'reminders' : id === 'news' ? 'news' : 'alert';
+    try { sfx.playAlert(cat); } catch (_) { /* audio blocked */ }
+  }
   try { if (navigator.vibrate && !state.ui.dnd) navigator.vibrate(14); } catch (_) { /* optional */ }
   return n;
 }
@@ -2682,23 +2857,31 @@ const SE_CATS = [
   { id: 'planner', label: 'Planner', icon: 'calendar', types: ['calendar', 'reminders', 'notes'] },
   { id: 'play', label: 'Play', icon: 'trophy', types: ['game-center'] },
 ];
-const se = { tab: 'type', cat: 'all', type: 'analog', variant: 'classic', title: '' };
+const se = { tab: 'type', cat: 'all', type: 'analog', variant: 'classic', title: '', editId: null };
 
 function seCatTypes() {
   return (SE_CATS.find((c) => c.id === se.cat) || SE_CATS[0]).types;
 }
 
-function openStackEditor() {
+function openStackEditor(stackId = null) {
   if (isEditorOpen() || manager.reordering) return;
-  if (manager.addOpen) closeAddPanel(true);
   manager.lifted = false;
   manager.dragX = 0;
   renderManager();
-  se.tab = 'type';
+  const editing = stackId ? stackById(stackId) : null;
+  se.editId = editing ? editing.id : null;
   se.cat = 'all';
-  if (!STACK_TYPE_IDS.includes(se.type)) se.type = 'analog';
-  se.variant = normalizeVariant(se.type, se.variant);
-  se.title = '';
+  if (editing) {
+    se.tab = 'style';
+    se.type = editing.type;
+    se.variant = normalizeVariant(editing.type, editing.variant);
+    se.title = editing.title || '';
+  } else {
+    se.tab = 'type';
+    if (!STACK_TYPE_IDS.includes(se.type)) se.type = 'analog';
+    se.variant = normalizeVariant(se.type, se.variant);
+    se.title = '';
+  }
   app.dataset.editor = 'open';
   stackEditorEl.setAttribute('aria-hidden', 'false');
   renderStackEditor();
@@ -2719,7 +2902,7 @@ function renderStackEditor() {
   const count = state.stacks.length;
   const atMax = count >= MAX_FACES;
   seIcon.innerHTML = icon(meta.icon, 20, 2);
-  seTitle.textContent = se.title.trim() || `New ${FACE_TITLES[se.type] || 'stack'}`;
+  seTitle.textContent = se.title.trim() || (se.editId ? 'Edit stack' : `New ${FACE_TITLES[se.type] || 'stack'}`);
   stackEditorEl.querySelectorAll('[data-se-tab]').forEach((b) => {
     const on = b.dataset.seTab === se.tab;
     b.classList.toggle('is-active', on);
@@ -2773,18 +2956,18 @@ function renderStackEditor() {
           <div><small>Style</small><strong>${escapeHTML((FACE_VARIANTS[se.type] || []).find((v) => v.id === variant)?.label || 'Default')}</strong></div>
           <div><small>Rotation</small><strong>${state.rotationDuration}s per stack</strong></div>
         </div>
-        <p class="se-detail-note">${escapeHTML(meta.tag)}. Add the same type more than once to keep several styles in rotation.</p>
+        <p class="se-detail-note">${escapeHTML(meta.tag)}. You can change the type, style, and name at any time.</p>
       </div>`;
     const input = seCustom.querySelector('#se-name');
     if (input) input.addEventListener('input', () => {
       se.title = input.value;
       const metaName = seStage.querySelector('.se-preview__meta strong');
       if (metaName) metaName.textContent = se.title.trim() || FACE_TITLES[se.type] || 'Stack';
-      seTitle.textContent = se.title.trim() || `New ${FACE_TITLES[se.type] || 'stack'}`;
+      seTitle.textContent = se.title.trim() || (se.editId ? 'Edit stack' : `New ${FACE_TITLES[se.type] || 'stack'}`);
     });
   }
-  seAdd.disabled = atMax;
-  seAdd.textContent = atMax ? 'Limit reached' : 'Add stack';
+  seAdd.disabled = atMax && !se.editId;
+  seAdd.textContent = se.editId ? 'Save changes' : atMax ? 'Limit reached' : 'Add stack';
   try {
     seStage.firstElementChild?.animate([{ opacity: 0, transform: 'translateY(8px) scale(0.985)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)' });
   } catch (_) { /* ignore */ }
@@ -2799,6 +2982,29 @@ function editorSelectType(type) {
 }
 
 function addStackFromEditor() {
+  if (se.editId) {
+    const stack = stackById(se.editId);
+    if (!stack) { closeStackEditor(); return; }
+    const wasCurrent = currentFace === stack.id;
+    stack.type = se.type;
+    stack.variant = normalizeVariant(se.type, se.variant);
+    stack.title = se.title.trim().slice(0, 30);
+    persist();
+    rotation.setFaces(rotationFaceDefs(), { currentId: currentFace });
+    closeStackEditor(true);
+    const ids = enabledIds();
+    manager.index = Math.max(0, ids.indexOf(stack.id));
+    buildManagerCards();
+    renderManager();
+    if (wasCurrent) applyFace(stack.id, { source: 'editor', force: true });
+    else if (rotation.currentId !== currentFace) applyFace(rotation.currentId, { source: 'editor' });
+    const card = fmTrack.querySelector(`.fm-card[data-fm-face="${stack.id}"]`);
+    if (card) {
+      card.classList.add('is-arriving');
+      window.setTimeout(() => card.classList.remove('is-arriving'), 850);
+    }
+    return;
+  }
   if (state.stacks.length >= MAX_FACES) {
     stackEditorEl.classList.remove('is-shake');
     void stackEditorEl.offsetWidth;
@@ -3251,6 +3457,7 @@ softKb.addEventListener('pointerdown', (event) => {
   if (!key) return;
   const k = key.dataset.k;
   if (k === 'hide') { closeSoftKeyboard(); return; }
+  sfx.keyClick();
   if (k === 'shift') { kbShift = !kbShift; renderSoftKeyboard(); return; }
   if (k === 'mode') { kbMode = kbMode === 'abc' ? 'sym' : 'abc'; kbShift = false; renderSoftKeyboard(); return; }
   if (k === 'back') { kbBackspace(); return; }
@@ -3329,10 +3536,15 @@ function renderFramePhoto({ animate = true } = {}) {
   const target = !animate || pfCurrentId === null ? pfFront : 1 - pfFront;
   const layer = pfLayers[target];
   const img = pfImgs[target];
+  const fx = Number.isFinite(Number(item.focusX)) ? Number(item.focusX) : 0.5;
+  const fy = Number.isFinite(Number(item.focusY)) ? Number(item.focusY) : 0.5;
   layer.style.background = item.gradient || '';
   layer.style.setProperty('--pf-src', `url("${new URL(String(item.src), document.baseURI).href.replace(/"/g, '%22')}")`);
+  layer.style.setProperty('--pf-zoom', (Number(item.zoom) || 1.05).toFixed(3));
   layer.style.zIndex = '2';
   if (img.getAttribute('src') !== item.src) img.src = item.src;
+  img.style.objectPosition = `${(fx * 100).toFixed(1)}% ${(fy * 100).toFixed(1)}%`;
+  img.style.transformOrigin = `${(fx * 100).toFixed(1)}% ${(fy * 100).toFixed(1)}%`;
   img.alt = item.name || 'Photo';
   restartPfKenBurns(img);
   layer.classList.add('is-current');
@@ -3484,25 +3696,33 @@ function tickClocks() {
   if (frameOpen()) tickFrameClock();
   const ccDate = document.getElementById('cc-datetime');
   if (ccDate) ccDate.textContent = ccDateLabel();
-  // Keep the live-activity pill in the island counting down each second.
-  if (!overlayOpen() && (islandEl.dataset.mode === 'live' || islandEl.dataset.mode.includes('+live'))) {
+  // Keep the live-activity pill counting down without replaying the island morph.
+  if (!overlayOpen() && !timerFinal.active && (islandEl.dataset.mode === 'live' || islandEl.dataset.mode.includes('+live'))) {
     const live = getLiveActivity();
-    const nextSub = live ? live.sub : '';
-    if (islandLiveSub.textContent !== nextSub) renderIsland();
+    if (live) {
+      if (islandLiveTitle.textContent !== live.title) islandLiveTitle.textContent = live.title;
+      if (islandLiveSub.textContent !== live.sub) islandLiveSub.textContent = live.sub;
+    }
   }
 }
 
 /* Real-time music visualizer bars in the Dynamic Island (Web Audio analyser). */
 const vizBars = Array.from(islandBars.querySelectorAll('i'));
+let vizIdleDone = false;
 function vizTick() {
   const st = sound.getState();
-  const active = st.playing && !st.muted && islandEl.classList.contains('is-music-playing');
-  if (active) {
+  const playing = st.playing && !st.muted;
+  if (playing && islandEl.classList.contains('is-music-playing')) {
     const levels = sound.getLevels(vizBars.length);
     vizBars.forEach((bar, i) => {
       const wobble = 0.12 + 0.1 * Math.sin(performance.now() / 180 + i * 1.7);
       bar.style.transform = `scaleY(${Math.max(0.1, Math.min(1, levels[i] * 1.25 + wobble)).toFixed(3)})`;
     });
+    vizIdleDone = false;
+  } else if (!vizIdleDone) {
+    // Settle the bars back down so a paused or finished song never leaves them stuck.
+    vizBars.forEach((bar) => { bar.style.transform = 'scaleY(0.28)'; });
+    vizIdleDone = true;
   }
   window.requestAnimationFrame(vizTick);
 }
@@ -3577,7 +3797,6 @@ document.addEventListener('keydown', (event) => {
     if (softKb.classList.contains('is-open')) { closeSoftKeyboard(); return; }
     if (isEditorOpen()) { closeStackEditor(); return; }
     if (isControlOpen()) { closeControlCenter(); return; }
-    if (manager.addOpen) { closeAddPanel(); return; }
     if (manager.reordering) { finishReorder(); return; }
     if (musicOpen()) { closeMusic(); return; }
     if (isLaunchpadOpen()) { closeLaunchpad(); return; }
@@ -3608,11 +3827,14 @@ document.addEventListener('keydown', (event) => {
 buildMusicStatic();
 applyUiPrefs();
 lpSearchIcon.innerHTML = icon('search', 16);
+syncPrimaryTimer();
 buildDock();
 buildLaunchpad('');
 renderIsland();
+tickTimers();
 tickClocks();
 window.setInterval(tickClocks, 1000);
+window.setInterval(tickTimers, 200);
 
 // Tapping the empty stage or face (not controls) can request true fullscreen once.
 document.addEventListener('pointerdown', () => { if (state.ui.fullscreen) requestAppFullscreen(); }, { capture: true, passive: true });

@@ -754,12 +754,23 @@ export function formatPhotoDate(value) {
   return `${MONTHS_LONG[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()} · ${h}:${m} ${d.getHours() >= 12 ? 'PM' : 'AM'}`;
 }
 
-/** Read EXIF DateTimeOriginal from a JPEG file. Returns ms timestamp or null. */
+/** Parse "YYYY:MM:DD HH:MM:SS" (EXIF) into a local timestamp. */
+function parseExifStamp(str) {
+  const m = /^(\d{4})[:"-](\d{2})[:"-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(String(str || ''));
+  if (!m) return null;
+  const y = Number(m[1]); const mo = Number(m[2]); const d = Number(m[3]);
+  const h = Number(m[4]); const mi = Number(m[5]); const s = Number(m[6]);
+  if (y < 1990 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 59) return null;
+  const date = new Date(y, mo - 1, d, h, mi, s);
+  return Number.isFinite(date.getTime()) ? date.getTime() : null;
+}
+
+/** Read the capture date from JPEG EXIF (DateTimeOriginal, DateTimeDigitized, DateTime). */
 async function readExifDate(file) {
   try {
     if (!/^image\/(jpeg|jpg)$/i.test(file.type || '')) return null;
     if (typeof file.slice !== 'function') return null;
-    const buf = await file.slice(0, 256 * 1024).arrayBuffer();
+    const buf = await file.slice(0, 512 * 1024).arrayBuffer();
     const view = new DataView(buf);
     if (view.byteLength < 16 || view.getUint16(0) !== 0xFFD8) return null;
     let offset = 2;
@@ -776,38 +787,108 @@ async function readExifDate(file) {
         const get16 = (o) => view.getUint16(o, little);
         const get32 = (o) => view.getUint32(o, little);
         if (get16(tiff + 2) !== 0x002A) return null;
+        const readAscii = (entry) => {
+          const chars = get32(entry + 4);
+          const start = tiff + get32(entry + 8);
+          if (chars < 19 || start + 19 > view.byteLength) return '';
+          let str = '';
+          for (let k = 0; k < 19; k++) str += String.fromCharCode(view.getUint8(start + k));
+          return str;
+        };
         const ifd0 = tiff + get32(tiff + 4);
         if (ifd0 + 2 > view.byteLength) return null;
         const count0 = get16(ifd0);
         let exifIfd = 0;
+        let fallback = null;
         for (let i = 0; i < count0; i++) {
           const e = ifd0 + 2 + i * 12;
           if (e + 12 > view.byteLength) break;
-          if (get16(e) === 0x8769) exifIfd = tiff + get32(e + 8);
+          const tag = get16(e);
+          if (tag === 0x8769) exifIfd = tiff + get32(e + 8);
+          else if (tag === 0x0132 && fallback === null) fallback = parseExifStamp(readAscii(e));
         }
-        if (!exifIfd || exifIfd + 2 > view.byteLength) return null;
-        const count = get16(exifIfd);
-        for (let i = 0; i < count; i++) {
-          const e = exifIfd + 2 + i * 12;
-          if (e + 12 > view.byteLength) break;
-          if (get16(e) === 0x9003) {
-            const chars = get32(e + 4);
-            const start = tiff + get32(e + 8);
-            if (chars < 19 || start + 19 > view.byteLength) return null;
-            let str = '';
-            for (let k = 0; k < 19; k++) str += String.fromCharCode(view.getUint8(start + k));
-            const m = /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(str);
-            if (!m) return null;
-            const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
-            return Number.isFinite(d.getTime()) ? d.getTime() : null;
+        if (exifIfd && exifIfd + 2 <= view.byteLength) {
+          const count = get16(exifIfd);
+          let digitized = null;
+          for (let i = 0; i < count; i++) {
+            const e = exifIfd + 2 + i * 12;
+            if (e + 12 > view.byteLength) break;
+            const tag = get16(e);
+            if (tag === 0x9003) {
+              const original = parseExifStamp(readAscii(e));
+              if (original) return original;
+            } else if (tag === 0x9004 && digitized === null) {
+              digitized = parseExifStamp(readAscii(e));
+            }
           }
+          if (digitized) return digitized;
         }
-        return null;
+        return fallback;
       }
       offset += 2 + len;
     }
   } catch (_) { /* not readable as EXIF */ }
   return null;
+}
+
+/** Some camera files carry the capture time in the name instead of EXIF. */
+function dateFromFilename(name) {
+  const m = /(19\d{2}|20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})[-_ T.]?(\d{2})[-_.:]?(\d{2})[-_.:]?(\d{2})/.exec(String(name || ''));
+  if (!m) return null;
+  const y = Number(m[1]); const mo = Number(m[2]); const d = Number(m[3]);
+  const h = Number(m[4]); const mi = Number(m[5]); const s = Number(m[6]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 59) return null;
+  const date = new Date(y, mo - 1, d, h, mi, s);
+  return Number.isFinite(date.getTime()) ? date.getTime() : null;
+}
+
+/**
+ * Smart crop: find where the subject sits in the photo so the photo stack
+ * can zoom and position each photo nicely. Uses contrast, saturation, skin
+ * tones and a gentle center bias.
+ */
+function analyzeFocus(sourceCanvas) {
+  try {
+    const w = 48;
+    const h = 48;
+    const tiny = document.createElement('canvas');
+    tiny.width = w; tiny.height = h;
+    const tctx = tiny.getContext('2d', { willReadFrequently: true });
+    tctx.drawImage(sourceCanvas, 0, 0, w, h);
+    const img = tctx.getImageData(0, 0, w, h).data;
+    const lum = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      lum[i] = 0.299 * img[i * 4] + 0.587 * img[i * 4 + 1] + 0.114 * img[i * 4 + 2];
+    }
+    let sumW = 0; let sumX = 0; let sumY = 0; let peak = 0.0001;
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const i = y * w + x;
+        const gx = Math.abs(lum[i + 1] - lum[i - 1]);
+        const gy = Math.abs(lum[i + w] - lum[i - w]);
+        const edge = Math.min(255, gx + gy) / 255;
+        const r = img[i * 4]; const g = img[i * 4 + 1]; const b = img[i * 4 + 2];
+        const mx = Math.max(r, g, b); const mn = Math.min(r, g, b);
+        const sat = mx ? (mx - mn) / mx : 0;
+        const skin = (r > 95 && g > 40 && b > 20 && r > g && r > b && (mx - mn) > 15) ? 0.4 : 0;
+        const cx = (x / (w - 1) - 0.5) * 2; const cy = (y / (h - 1) - 0.5) * 2;
+        const center = Math.max(0.25, 1 - Math.hypot(cx, cy * 0.9) * 0.55);
+        const weight = (edge * 1.6 + sat * 0.5 + skin + 0.03) * center;
+        if (weight > peak) peak = weight;
+        sumW += weight; sumX += weight * (x / (w - 1)); sumY += weight * (y / (h - 1));
+      }
+    }
+    if (!sumW) return { focusX: 0.5, focusY: 0.5, zoom: 1.05 };
+    const rawX = sumX / sumW; const rawY = sumY / sumW;
+    // Keep the focal point away from extreme edges so the crop stays flattering.
+    const focusX = Math.min(0.78, Math.max(0.22, rawX));
+    const focusY = Math.min(0.78, Math.max(0.22, rawY));
+    const offCenter = Math.min(1, Math.hypot(rawX - 0.5, rawY - 0.5) * 2);
+    const zoom = 1.05 + Math.min(0.07, peak * 0.09 + offCenter * 0.025);
+    return { focusX, focusY, zoom: Math.round(zoom * 1000) / 1000 };
+  } catch (_) {
+    return { focusX: 0.5, focusY: 0.5, zoom: 1.05 };
+  }
 }
 
 function readAsDataURL(file) {
@@ -852,10 +933,11 @@ async function compressImageFile(file) {
     ctx.fillStyle = '#0b0b0b';
     ctx.fillRect(0, 0, cw, ch);
     ctx.drawImage(img, 0, 0, cw, ch);
-    return { dataUrl: canvas.toDataURL('image/jpeg', 0.86), width: cw, height: ch };
+    const focus = analyzeFocus(canvas);
+    return { dataUrl: canvas.toDataURL('image/jpeg', 0.86), width: cw, height: ch, ...focus };
   } catch (_) {
     const dataUrl = await readAsDataURL(file);
-    return { dataUrl, width: 0, height: 0 };
+    return { dataUrl, width: 0, height: 0, focusX: 0.5, focusY: 0.5, zoom: 1.05 };
   }
 }
 
@@ -965,6 +1047,11 @@ export class PhotoStore {
           upload: true,
           addedAt: r.addedAt || 0,
           takenAt: r.takenAt || r.addedAt || 0,
+          width: Number(r.width) || 0,
+          height: Number(r.height) || 0,
+          focusX: Number.isFinite(Number(r.focusX)) ? Number(r.focusX) : 0.5,
+          focusY: Number.isFinite(Number(r.focusY)) ? Number(r.focusY) : 0.5,
+          zoom: Number(r.zoom) || 1.05,
           gradient: 'linear-gradient(135deg, #1b1b1f, #3a3a44)',
         }))
         .sort((a, b) => a.addedAt - b.addedAt);
@@ -1046,9 +1133,10 @@ export class PhotoStore {
     let added = 0;
     for (const file of files) {
       try {
-        const { dataUrl, width, height } = await compressImageFile(file);
+        const { dataUrl, width, height, focusX, focusY, zoom } = await compressImageFile(file);
         const exifAt = await readExifDate(file);
-        const takenAt = exifAt || (Number.isFinite(file.lastModified) && file.lastModified > 0 ? file.lastModified : Date.now());
+        const nameAt = dateFromFilename(file.name);
+        const takenAt = exifAt || nameAt || (Number.isFinite(file.lastModified) && file.lastModified > 0 ? file.lastModified : Date.now());
         uploadCounter += 1;
         const record = {
           id: `up-${Date.now().toString(36)}-${uploadCounter}`,
@@ -1058,6 +1146,9 @@ export class PhotoStore {
           takenAt,
           width,
           height,
+          focusX,
+          focusY,
+          zoom,
         };
         try {
           await this._dbPut(record);
@@ -1072,6 +1163,11 @@ export class PhotoStore {
           upload: true,
           addedAt: record.addedAt,
           takenAt: record.takenAt,
+          width: record.width,
+          height: record.height,
+          focusX: record.focusX,
+          focusY: record.focusY,
+          zoom: record.zoom,
           gradient: 'linear-gradient(135deg, #1b1b1f, #3a3a44)',
         });
         if (!firstId) firstId = record.id;
@@ -1742,10 +1838,16 @@ function createPhotoFace(ctx) {
     const targetIdx = initial || !animate ? front : 1 - front;
     const layer = layers[targetIdx];
     const img = imgs[targetIdx];
+    const fx = Number.isFinite(Number(item.focusX)) ? Number(item.focusX) : 0.5;
+    const fy = Number.isFinite(Number(item.focusY)) ? Number(item.focusY) : 0.5;
+    const zoom = Number(item.zoom) || 1.05;
     layer.style.background = item.gradient || '';
     layer.style.setProperty('--photo-src', `url("${new URL(String(item.src), document.baseURI).href.replace(/"/g, '%22')}")`);
+    layer.style.setProperty('--photo-zoom', zoom.toFixed(3));
     layer.style.zIndex = '2';
     img.alt = item.name || 'Photo';
+    img.style.objectPosition = `${(fx * 100).toFixed(1)}% ${(fy * 100).toFixed(1)}%`;
+    img.style.transformOrigin = `${(fx * 100).toFixed(1)}% ${(fy * 100).toFixed(1)}%`;
     img.src = item.src;
     restartKenBurns(img);
     layer.classList.add('is-current');
@@ -1816,9 +1918,9 @@ export function weatherSceneFor(cond, isDay) {
 }
 
 /** Full animated background scene, reused by the Weather face and Weather app. */
-export function weatherSceneHTML() {
+export function weatherSceneHTML(scene = 'partly-day') {
   return `
-    <div class="weather-scene" data-scene="partly-day" aria-hidden="true">
+    <div class="weather-scene" data-scene="${escapeHTML(scene)}" aria-hidden="true">
       <div class="ws-sky"></div>
       <div class="ws-stars"></div>
       <div class="ws-sun"><span class="ws-sun__rays"></span><span class="ws-sun__glow"></span><span class="ws-sun__disc"></span></div>
@@ -2536,7 +2638,7 @@ function createDataFace(type, ctx) {
       const ev = (state.calendar?.events || []).filter((e) => e.date === iso).sort((a, b) => (a.time || '').localeCompare(b.time || ''))[0];
       const rem = (state.reminders || []).find((r) => !r.done);
       body = `
-        <div class="sf-modular">
+        <div class="sf-modular sf-modular--${variant}">
           <div class="sf-mod sf-mod--time"><strong>${h12}:${mm}</strong><small>${ampm}</small></div>
           <div class="sf-mod sf-mod--date"><span>${WEEKDAYS_SHORT[now.getDay()]}</span><strong>${now.getDate()}</strong><small>${MONTHS_SHORT[now.getMonth()]}</small></div>
           <div class="sf-mod sf-mod--weather"><span>${cond ? weatherIcon(cond.kind, 'wicon') : ''}<small>${cond ? cond.label : 'Weather'}</small></span><strong>${temp}</strong></div>
@@ -2544,26 +2646,48 @@ function createDataFace(type, ctx) {
         </div>`;
     } else if (type === 'calendar') {
       const events = (state.calendar?.events || []).filter((e) => e.date === iso).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-      body = `
-        <div class="sf-cal">
-          <div class="sf-cal__date"><small>${WEEKDAYS_LONG[now.getDay()]}</small><strong>${now.getDate()}</strong><span>${MONTHS_LONG[now.getMonth()]}</span></div>
-          <div class="sf-cal__list">
-            <span class="sf-kicker">${icon('calendar', 13)} Today</span>
-            ${events.length ? events.slice(0, 4).map((e) => `<span class="sf-cal__row"><i>${e.time || 'All day'}</i><b>${escapeHTML(e.title)}</b></span>`).join('') : '<span class="sf-cal__empty">No events today</span>'}
-          </div>
-        </div>`;
+      if (variant === 'agenda') {
+        body = `
+          <div class="sf-cal sf-cal--agenda">
+            <div class="sf-cal__agenda-head">
+              <span class="sf-kicker">${icon('calendar', 13)} ${WEEKDAYS_LONG[now.getDay()]} · ${MONTHS_LONG[now.getMonth()]} ${now.getDate()}</span>
+              <strong>${events.length ? `${events.length} event${events.length === 1 ? '' : 's'}` : 'Free day'}</strong>
+            </div>
+            <div class="sf-cal__agenda-list">
+              ${events.length ? events.slice(0, 5).map((e) => `<span class="sf-cal__agenda-row"><i>${e.time || 'All day'}</i><b>${escapeHTML(e.title)}</b></span>`).join('') : '<span class="sf-cal__empty">No events today</span>'}
+            </div>
+          </div>`;
+      } else {
+        body = `
+          <div class="sf-cal">
+            <div class="sf-cal__date"><small>${WEEKDAYS_LONG[now.getDay()]}</small><strong>${now.getDate()}</strong><span>${MONTHS_LONG[now.getMonth()]}</span></div>
+            <div class="sf-cal__list">
+              <span class="sf-kicker">${icon('calendar', 13)} Today</span>
+              ${events.length ? events.slice(0, 4).map((e) => `<span class="sf-cal__row"><i>${e.time || 'All day'}</i><b>${escapeHTML(e.title)}</b></span>`).join('') : '<span class="sf-cal__empty">No events today</span>'}
+            </div>
+          </div>`;
+      }
     } else if (type === 'reminders') {
       const open = (state.reminders || []).filter((r) => !r.done);
-      body = `
-        <div class="sf-rem">
-          <span class="sf-kicker">${icon('bell', 13)} Reminders</span>
-          <strong class="sf-rem__count">${open.length ? open[0].text : 'All clear'}</strong>
-          ${open.length > 1 ? open.slice(1, 4).map((r) => `<span class="sf-rem__row"><i></i>${escapeHTML(r.text)}</span>`).join('') : `<span class="sf-rem__row sf-rem__row--muted"><i></i>${open.length ? 'Nothing else open' : 'No open reminders'}</span>`}
-        </div>`;
+      if (variant === 'focus') {
+        body = `
+          <div class="sf-rem sf-rem--focus">
+            <span class="sf-kicker">${icon('bell', 13)} ${open.length ? `${open.length} open` : 'Reminders'}</span>
+            <strong class="sf-rem__big">${open.length ? escapeHTML(open[0].text) : 'All clear'}</strong>
+            <small class="sf-rem__more">${open.length > 1 ? `${open.length - 1} more reminder${open.length > 2 ? 's' : ''} waiting` : (open.length ? 'One open reminder' : 'No open reminders')}</small>
+          </div>`;
+      } else {
+        body = `
+          <div class="sf-rem">
+            <span class="sf-kicker">${icon('bell', 13)} Reminders</span>
+            <strong class="sf-rem__count">${open.length ? open[0].text : 'All clear'}</strong>
+            ${open.length > 1 ? open.slice(1, 4).map((r) => `<span class="sf-rem__row"><i></i>${escapeHTML(r.text)}</span>`).join('') : `<span class="sf-rem__row sf-rem__row--muted"><i></i>${open.length ? 'Nothing else open' : 'No open reminders'}</span>`}
+          </div>`;
+      }
     } else if (type === 'notes') {
       const note = (state.notes || [])[0];
       body = `
-        <div class="sf-note">
+        <div class="sf-note sf-note--${variant}">
           <span class="sf-kicker">${icon('edit', 13)} Latest note</span>
           <strong>${escapeHTML(note?.title || (note ? 'Untitled note' : 'No notes yet'))}</strong>
           <p>${escapeHTML((note?.body || '').replace(/\s+/g, ' ').trim().slice(0, 180) || (note ? 'This note is empty.' : 'Notes you write appear here.'))}</p>
@@ -2573,7 +2697,19 @@ function createDataFace(type, ctx) {
       const stats = g.stats || {};
       const scores = g.scores || {};
       const ach = Array.isArray(g.achievements) ? g.achievements : [];
-      body = `
+      const played = Math.max(0, Number(stats.played) || 0);
+      const rate = played ? Math.round(((Number(stats.wins) || 0) / played) * 100) : 0;
+      body = variant === 'stats' ? `
+        <div class="sf-gc sf-gc--stats">
+          <span class="sf-kicker">${icon('trophy', 13)} Game Center · Stats</span>
+          <div class="sf-gc__main">
+            <div><strong>${stats.wins || 0}</strong><small>Wins</small></div>
+            <div><strong>${played}</strong><small>Played</small></div>
+            <div><strong>${ach.length}</strong><small>Trophies</small></div>
+          </div>
+          <div class="sf-gc__meter"><i style="width:${rate}%"></i></div>
+          <small class="sf-gc__rate">${rate}% win rate${scores.game2048Best ? ` · 2048 best ${scores.game2048Best}` : ''}</small>
+        </div>` : `
         <div class="sf-gc">
           <span class="sf-kicker">${icon('trophy', 13)} Game Center</span>
           <div class="sf-gc__main">
