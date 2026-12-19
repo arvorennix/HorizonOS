@@ -2474,7 +2474,6 @@
 .cam-shutter:active { transform: scale(0.93); }
 .cam-shutter:active span { transform: scale(0.84); }
 .cam-shutter:disabled { opacity: 0.4; }
-.cam-hint { font-size: calc(10 * var(--px)); font-weight: 500; color: rgba(255, 255, 255, 0.6); }
 
 .cam-saved {
   position: absolute;

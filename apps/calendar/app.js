@@ -62,7 +62,7 @@ export default {
           ${appbar(this, `${state.calendar.events.length} local event${state.calendar.events.length === 1 ? '' : 's'}`, `<button class="app-iconbtn ripple-host" type="button" data-cal-nav="-1" aria-label="Previous month">${icon('chevronLeft', 18)}</button><button class="app-btn app-btn--tonal ripple-host" type="button" data-cal-today>Today</button><button class="app-iconbtn ripple-host" type="button" data-cal-nav="1" aria-label="Next month">${icon('chevronRight', 18)}</button>`)}
           <div class="app-body cal-body">
             <section class="app-card cal-month">
-              <div class="cal-month__head"><h2>${MONTHS[viewMonth]} <span>${viewYear}</span></h2><small>Tap a day to see its plans</small></div>
+              <div class="cal-month__head"><h2>${MONTHS[viewMonth]} <span>${viewYear}</span></h2></div>
               <div class="cal-weekdays">${WEEKDAYS.map((w) => `<span>${w}</span>`).join('')}</div>
               <div class="cal-grid">${cells.join('')}</div>
             </section>

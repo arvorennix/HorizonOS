@@ -19,7 +19,7 @@ export default {
               <span class="return-card__icon">${icon('return', 34, 1.7)}</span>
               ${step === 'ask' ? `
                 <h2>Return to your main OS?</h2>
-                <p>HorizonOS will close. Music and open apps stop. Your faces, photos, notes, and settings stay saved on this device.</p>
+                <p>HorizonOS will close. Music and open apps stop. Your stacks, photos, notes, and settings stay saved on this device.</p>
                 <div class="return-actions">
                   <button class="app-btn app-btn--tonal ripple-host" type="button" data-return="cancel">Stay here</button>
                   <button class="app-btn app-btn--filled ripple-host" type="button" data-return="confirm">${icon('return', 16)} Return to OS</button>

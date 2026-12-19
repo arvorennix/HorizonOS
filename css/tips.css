@@ -1,0 +1,316 @@
+/* HorizonOS — Tips: swipeable knowledge cards with a side drawer */
+.app-page--tipsx {
+  padding: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(70% 90% at 88% 0%, color-mix(in srgb, var(--md-sys-color-tertiary) 18%, transparent), transparent 58%),
+    radial-gradient(60% 80% at 0% 100%, color-mix(in srgb, var(--md-sys-color-primary) 14%, transparent), transparent 60%),
+    var(--md-sys-color-background);
+}
+
+.tipx-shell {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--px));
+  padding:
+    max(calc(12 * var(--px)), calc(env(safe-area-inset-top, 0) + calc(8 * var(--px))))
+    max(calc(20 * var(--px)), calc(env(safe-area-inset-right, 0) + calc(14 * var(--px))))
+    max(calc(38 * var(--px)), calc(env(safe-area-inset-bottom, 0) + calc(32 * var(--px))))
+    max(calc(20 * var(--px)), calc(env(safe-area-inset-left, 0) + calc(14 * var(--px))));
+}
+
+.tipx-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(12 * var(--px));
+  padding-right: calc(34 * var(--px));
+}
+
+.tipx-head__id { display: flex; align-items: center; gap: calc(9 * var(--px)); }
+.tipx-head__icon {
+  display: grid;
+  place-items: center;
+  width: calc(36 * var(--px));
+  height: calc(36 * var(--px));
+  border-radius: calc(12 * var(--px));
+  background: linear-gradient(140deg, #34c77b, #1c8f56);
+  color: #fff;
+  box-shadow: 0 calc(6 * var(--px)) calc(16 * var(--px)) rgba(0, 0, 0, 0.28);
+  animation: tipxIconBob 4s ease-in-out infinite alternate;
+}
+@keyframes tipxIconBob { from { transform: rotate(-4deg); } to { transform: rotate(4deg) translateY(calc(-2 * var(--px))); } }
+.tipx-head__id div { display: flex; flex-direction: column; gap: calc(1 * var(--px)); }
+.tipx-head__id strong { font-size: calc(19 * var(--px)); font-weight: 700; letter-spacing: -0.025em; line-height: 1.1; }
+.tipx-head__id small { font-size: calc(10.5 * var(--px)); font-weight: 500; color: var(--md-sys-color-on-surface-variant); }
+
+.tipx-head__progress { display: flex; align-items: center; gap: calc(9 * var(--px)); }
+.tipx-head__progress span { font-family: var(--font-mono); font-size: calc(10.5 * var(--px)); font-weight: 600; color: var(--md-sys-color-on-surface-variant); white-space: nowrap; }
+.tipx-head__progress span b { color: var(--md-sys-color-on-surface); font-weight: 700; }
+.tipx-head__bar { display: block; width: calc(112 * var(--px)); height: calc(5 * var(--px)); border-radius: calc(9999 * var(--px)); background: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 22%, transparent); overflow: hidden; }
+.tipx-head__bar b { display: block; height: 100%; border-radius: inherit; background: var(--md-sys-color-primary); transition: width 0.55s var(--m3-ease-emphasized-decelerate); }
+
+/* ------------------------------------------------------------------- stage */
+.tipx-body { position: relative; flex: 1 1 auto; min-height: 0; }
+
+.tipx-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: pan-y;
+  --tipx-drag: 0px;
+  transition: transform 0.5s var(--m3-ease-emphasized-decelerate), filter 0.4s var(--m3-ease-standard);
+}
+.tipx-stage.is-pushed { transform: translateX(calc(-52 * var(--px))) scale(0.985); filter: brightness(0.86); }
+
+.tipx-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(calc(620 * var(--px)), 74%);
+  height: min(calc(286 * var(--px)), 86%);
+  display: flex;
+  border-radius: calc(28 * var(--px));
+  overflow: hidden;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container) 92%, transparent);
+  border: calc(1 * var(--px)) solid color-mix(in srgb, var(--md-sys-color-outline-variant) 44%, transparent);
+  box-shadow: 0 calc(26 * var(--px)) calc(58 * var(--px)) rgba(0, 0, 0, 0.44), inset 0 0 0 calc(1 * var(--px)) rgba(255, 255, 255, 0.08);
+  color: var(--md-sys-color-on-surface);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  will-change: transform, opacity;
+  transition:
+    transform 0.58s cubic-bezier(0.05, 0.72, 0.1, 1),
+    opacity 0.36s var(--m3-ease-standard),
+    filter 0.36s var(--m3-ease-standard);
+}
+
+.tipx-card--current {
+  z-index: 3;
+  transform: translate(-50%, -50%) translateX(var(--tipx-drag, 0px));
+  cursor: grab;
+}
+.tipx-card--current:active { cursor: grabbing; }
+.tipx-card--prev {
+  z-index: 1;
+  opacity: 0.38;
+  filter: blur(calc(0.6 * var(--px)));
+  transform: translate(-50%, -50%) translateX(calc(-72% + var(--tipx-drag, 0px) * 0.22)) scale(0.84) rotate(-3.5deg);
+  pointer-events: none;
+}
+.tipx-card--next {
+  z-index: 1;
+  opacity: 0.38;
+  filter: blur(calc(0.6 * var(--px)));
+  transform: translate(-50%, -50%) translateX(calc(72% + var(--tipx-drag, 0px) * 0.22)) scale(0.84) rotate(3.5deg);
+  pointer-events: none;
+}
+
+.tipx-stage.is-dragging .tipx-card { transition: opacity 0.2s linear, filter 0.2s linear; }
+.tipx-stage.is-dragging .tipx-card--current { transition: none; }
+.tipx-stage.is-dragging .tipx-card--prev,
+.tipx-stage.is-dragging .tipx-card--next { transition: transform 0.5s cubic-bezier(0.05, 0.72, 0.1, 1), opacity 0.2s linear, filter 0.2s linear; }
+
+.tipx-stage--in-left .tipx-card--current { animation: tipxInLeft 0.52s cubic-bezier(0.05, 0.72, 0.1, 1) both; }
+.tipx-stage--in-right .tipx-card--current { animation: tipxInRight 0.52s cubic-bezier(0.05, 0.72, 0.1, 1) both; }
+@keyframes tipxInLeft {
+  0% { opacity: 0.4; transform: translate(-50%, -50%) translateX(-38%) scale(0.9) rotate(-2deg); }
+  100% { opacity: 1; transform: translate(-50%, -50%) translateX(0) scale(1) rotate(0); }
+}
+@keyframes tipxInRight {
+  0% { opacity: 0.4; transform: translate(-50%, -50%) translateX(38%) scale(0.9) rotate(2deg); }
+  100% { opacity: 1; transform: translate(-50%, -50%) translateX(0) scale(1) rotate(0); }
+}
+
+.tipx-card__media {
+  position: relative;
+  flex: 0 0 40%;
+  min-width: 0;
+  overflow: hidden;
+  background: #0d1117;
+}
+.tipx-card__media img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; transform: scale(1.04); transition: transform 0.8s var(--m3-ease-emphasized-decelerate); }
+.tipx-card--current:hover .tipx-card__media img { transform: scale(1.08); }
+.tipx-card__shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, 0.28), transparent 38%, transparent 64%, rgba(0, 0, 0, 0.5)); pointer-events: none; }
+.tipx-card__tag {
+  position: absolute;
+  top: calc(11 * var(--px));
+  left: calc(11 * var(--px));
+  display: inline-flex;
+  align-items: center;
+  gap: calc(5 * var(--px));
+  height: calc(26 * var(--px));
+  padding: 0 calc(10 * var(--px));
+  border-radius: calc(9999 * var(--px));
+  background: rgba(10, 14, 18, 0.42);
+  backdrop-filter: blur(calc(12 * var(--px)));
+  -webkit-backdrop-filter: blur(calc(12 * var(--px)));
+  box-shadow: inset 0 0 0 calc(1 * var(--px)) rgba(255, 255, 255, 0.2);
+  color: #fff;
+  font-size: calc(10 * var(--px));
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.tipx-card__count {
+  position: absolute;
+  right: calc(11 * var(--px));
+  bottom: calc(9 * var(--px));
+  font-family: var(--font-mono);
+  font-size: calc(10 * var(--px));
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 calc(1 * var(--px)) calc(8 * var(--px)) rgba(0, 0, 0, 0.5);
+  white-space: nowrap;
+}
+.tipx-card__count i { font-style: normal; opacity: 0.65; font-weight: 500; }
+
+.tipx-card__body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(5 * var(--px));
+  padding: calc(15 * var(--px)) calc(17 * var(--px)) calc(12 * var(--px));
+}
+.tipx-card__eyebrow { display: inline-flex; align-items: center; gap: calc(5 * var(--px)); font-size: calc(10 * var(--px)); font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--md-sys-color-primary); }
+.tipx-card__body h2 { font-size: calc(22 * var(--px)); font-weight: 700; letter-spacing: -0.03em; line-height: 1.12; }
+.tipx-card__body p { flex: 1 1 auto; overflow: hidden; font-size: calc(12.2 * var(--px)); font-weight: 500; line-height: 1.52; color: var(--md-sys-color-on-surface-variant); }
+.tipx-card__foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: calc(8 * var(--px)); margin-top: calc(2 * var(--px)); }
+.tipx-card__dots { display: flex; align-items: center; gap: calc(4 * var(--px)); }
+.tipx-card__dots i { display: block; width: calc(6 * var(--px)); height: calc(6 * var(--px)); border-radius: calc(9999 * var(--px)); background: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 32%, transparent); transition: width 0.4s var(--m3-ease-emphasized-decelerate), background-color 0.3s; }
+.tipx-card__dots i.is-on { width: calc(18 * var(--px)); background: var(--md-sys-color-primary); }
+.tipx-card__nav { display: flex; gap: calc(6 * var(--px)); }
+.tipx-arrow {
+  display: grid;
+  place-items: center;
+  width: calc(34 * var(--px));
+  height: calc(34 * var(--px));
+  border-radius: 50%;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  overflow: hidden;
+  isolation: isolate;
+  transition: transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s, background-color 0.2s;
+}
+.tipx-arrow:active { transform: scale(0.88); }
+.tipx-arrow:disabled { opacity: 0.3; pointer-events: none; }
+
+/* -------------------------------------------------------------- side tab + drawer */
+.tipx-tab {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(5 * var(--px));
+  padding: calc(10 * var(--px)) calc(7 * var(--px)) calc(10 * var(--px)) calc(8 * var(--px));
+  border-radius: calc(16 * var(--px)) 0 0 calc(16 * var(--px));
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-high) 88%, transparent);
+  border: calc(1 * var(--px)) solid color-mix(in srgb, var(--md-sys-color-outline-variant) 46%, transparent);
+  border-right: none;
+  box-shadow: calc(-6 * var(--px)) calc(8 * var(--px)) calc(22 * var(--px)) rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(calc(16 * var(--px)));
+  -webkit-backdrop-filter: blur(calc(16 * var(--px)));
+  color: var(--md-sys-color-on-surface);
+  overflow: hidden;
+  isolation: isolate;
+  transform: translateY(-50%) translateX(calc(2 * var(--px)));
+  transition: transform 0.42s var(--m3-ease-emphasized-decelerate), background-color 0.3s;
+}
+.tipx-tab:hover { transform: translateY(-50%) translateX(calc(-4 * var(--px))); }
+.tipx-tab.is-open { transform: translateY(-50%) translateX(calc(48 * var(--px))); opacity: 0; pointer-events: none; }
+.tipx-tab__icon { display: grid; place-items: center; width: calc(26 * var(--px)); height: calc(26 * var(--px)); border-radius: calc(9 * var(--px)); background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
+.tipx-tab__label { writing-mode: vertical-rl; font-size: calc(10.5 * var(--px)); font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
+.tipx-tab__count { display: grid; place-items: center; min-width: calc(20 * var(--px)); height: calc(19 * var(--px)); padding: 0 calc(5 * var(--px)); border-radius: calc(9999 * var(--px)); background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); font-family: var(--font-mono); font-size: calc(8.5 * var(--px)); font-weight: 700; }
+
+.tipx-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 14;
+  background: rgba(0, 0, 0, 0.46);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.32s var(--m3-ease-standard), visibility 0s linear 0.32s;
+}
+.tipx-scrim.is-open { opacity: 1; visibility: visible; transition: opacity 0.32s var(--m3-ease-standard), visibility 0s; }
+
+.tipx-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 15;
+  width: min(calc(360 * var(--px)), 82%);
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--px));
+  padding: calc(14 * var(--px)) calc(12 * var(--px)) calc(14 * var(--px)) calc(14 * var(--px));
+  background: color-mix(in srgb, var(--md-sys-color-surface-container) 94%, transparent);
+  border-left: calc(1 * var(--px)) solid color-mix(in srgb, var(--md-sys-color-outline-variant) 44%, transparent);
+  border-radius: calc(26 * var(--px)) 0 0 calc(26 * var(--px));
+  box-shadow: calc(-18 * var(--px)) 0 calc(48 * var(--px)) rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(calc(24 * var(--px)));
+  -webkit-backdrop-filter: blur(calc(24 * var(--px)));
+  transform: translateX(104%);
+  transition: transform 0.46s var(--m3-ease-emphasized-decelerate);
+}
+.tipx-drawer.is-open { transform: none; }
+
+.tipx-drawer__head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: calc(8 * var(--px)); padding: calc(2 * var(--px)) calc(2 * var(--px)) calc(4 * var(--px)); }
+.tipx-drawer__head h2 { font-size: calc(18 * var(--px)); font-weight: 700; letter-spacing: -0.025em; margin-top: calc(1 * var(--px)); }
+.tipx-drawer__close { display: grid; place-items: center; width: calc(34 * var(--px)); height: calc(34 * var(--px)); border-radius: 50%; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); overflow: hidden; isolation: isolate; transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.tipx-drawer__close:active { transform: scale(0.88); }
+
+.tipx-drawer__list { flex: 1 1 auto; min-height: 0; overflow-y: auto; touch-action: pan-y; display: flex; flex-direction: column; gap: calc(5 * var(--px)); padding: calc(2 * var(--px)); }
+.tipx-list-item {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: calc(9 * var(--px));
+  width: 100%;
+  padding: calc(6 * var(--px)) calc(8 * var(--px)) calc(6 * var(--px)) calc(6 * var(--px));
+  border-radius: calc(16 * var(--px));
+  text-align: left;
+  color: var(--md-sys-color-on-surface);
+  overflow: hidden;
+  isolation: isolate;
+  transition: background-color 0.25s var(--m3-ease-standard), transform 0.32s var(--m3-ease-emphasized-decelerate);
+  animation: tipxItemIn 0.42s var(--m3-ease-emphasized-decelerate) both;
+}
+.tipx-list-item:nth-child(2) { animation-delay: 0.03s; }
+.tipx-list-item:nth-child(3) { animation-delay: 0.06s; }
+.tipx-list-item:nth-child(4) { animation-delay: 0.09s; }
+.tipx-list-item:nth-child(5) { animation-delay: 0.12s; }
+.tipx-list-item:nth-child(6) { animation-delay: 0.15s; }
+.tipx-list-item:nth-child(n+7) { animation-delay: 0.18s; }
+@keyframes tipxItemIn { from { opacity: 0; transform: translateX(calc(14 * var(--px))); } to { opacity: 1; transform: none; } }
+.tipx-list-item:active { transform: scale(0.975); }
+.tipx-list-item.is-active { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.tipx-list-item__thumb { flex: none; width: calc(46 * var(--px)); height: calc(36 * var(--px)); border-radius: calc(10 * var(--px)); overflow: hidden; background: #111; }
+.tipx-list-item__thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tipx-list-item__text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: calc(1 * var(--px)); }
+.tipx-list-item__text small { font-size: calc(8.5 * var(--px)); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--md-sys-color-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tipx-list-item.is-active .tipx-list-item__text small { color: inherit; opacity: 0.75; }
+.tipx-list-item__text strong { font-size: calc(11.8 * var(--px)); font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tipx-list-item__num { flex: none; font-family: var(--font-mono); font-size: calc(9.5 * var(--px)); font-weight: 600; opacity: 0.55; }
+
+@media (max-width: 640px) {
+  .tipx-card { width: 82%; }
+  .tipx-card__media { flex-basis: 36%; }
+  .tipx-head__bar { width: calc(72 * var(--px)); }
+  .tipx-card__body h2 { font-size: calc(19 * var(--px)); }
+  .tipx-card__body p { font-size: calc(11.5 * var(--px)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tipx-head__icon, .tipx-list-item, .tipx-card--current { animation: none; }
+  .tipx-card { transition-duration: 0.01s; }
+}

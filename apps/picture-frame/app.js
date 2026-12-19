@@ -27,12 +27,7 @@ export default {
               <div class="app-card pfa-info">
                 <span class="app-eyebrow">${icon('frame', 13)} Picture Frame</span>
                 <h2>${items.length} photo${items.length === 1 ? '' : 's'} in the reel</h2>
-                <p>Hide every control and play all your photos. The time sits at the top left and the capture date at the bottom left.</p>
-                <div class="pfa-steps">
-                  <span><i>1</i>Start the frame</span>
-                  <span><i>2</i>Tap the screen to show the X</span>
-                  <span><i>3</i>Tap the X at the top left to exit</span>
-                </div>
+                <p>Every photo shows in full with a soft, blurred copy behind it. The time sits at the top left and the capture date at the bottom left.</p>
               </div>
               <button class="app-btn app-btn--filled pfa-start ripple-host" type="button" data-pfa-start>${icon('frame', 18)} Start Picture Frame</button>
             </div>

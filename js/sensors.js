@@ -9,8 +9,6 @@ const SWIPE_EXCLUDE = [
   'input',
   'textarea',
   'select',
-  'button',
-  'a',
   '[data-no-swipe]',
   '[role="slider"]',
   '.face-manager',
@@ -149,6 +147,8 @@ export class SmartSensors {
       this._pointer = null;
       return;
     }
+    // Swipes may start on buttons and links inside a stack; a real swipe
+    // suppresses the follow-up click instead of failing to start the swipe.
     if (target.closest(SWIPE_EXCLUDE)) {
       this._pointer = null;
       return;
@@ -159,6 +159,7 @@ export class SmartSensors {
       y: event.clientY,
       t: performance.now(),
     };
+    this._suppressClickUntil = 0;
   }
 
   _moveSwipe(event) {

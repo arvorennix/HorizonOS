@@ -8,16 +8,23 @@
 /* ==========================================================================
    Shared helpers
    ========================================================================== */
-export const FACE_ORDER = ['home', 'photo', 'weather', 'news'];
+export const FACE_ORDER = ['home', 'photo', 'weather', 'news', 'analog', 'digital', 'modular', 'calendar', 'reminders', 'notes', 'game-center'];
 
 export const FACE_DEFS = [
   { id: 'home', label: 'Home', title: 'Home' },
   { id: 'photo', label: 'Photos', title: 'Photo Frame' },
   { id: 'weather', label: 'Weather', title: 'Weather' },
   { id: 'news', label: 'News', title: 'News' },
+  { id: 'analog', label: 'Analog', title: 'Analog Clock' },
+  { id: 'digital', label: 'Digital', title: 'Digital Clock' },
+  { id: 'modular', label: 'Modular', title: 'Modular' },
+  { id: 'calendar', label: 'Calendar', title: 'Calendar' },
+  { id: 'reminders', label: 'Reminders', title: 'Reminders' },
+  { id: 'notes', label: 'Notes', title: 'Notes' },
+  { id: 'game-center', label: 'Game Center', title: 'Game Center' },
 ];
 
-/** Modular face styles. Each face below the selected card can switch between these. */
+/** Stack styles. Every stack card can switch between these variants. */
 export const FACE_VARIANTS = {
   home: [
     { id: 'card', label: 'Card' },
@@ -35,6 +42,36 @@ export const FACE_VARIANTS = {
   news: [
     { id: 'hero', label: 'Hero' },
     { id: 'headlines', label: 'Headlines' },
+  ],
+  analog: [
+    { id: 'classic', label: 'Classic' },
+    { id: 'minimal', label: 'Minimal' },
+    { id: 'bold', label: 'Bold' },
+  ],
+  digital: [
+    { id: 'modern', label: 'Modern' },
+    { id: 'mono', label: 'Mono' },
+    { id: 'soft', label: 'Soft' },
+  ],
+  modular: [
+    { id: 'widgets', label: 'Widgets' },
+    { id: 'compact', label: 'Compact' },
+  ],
+  calendar: [
+    { id: 'day', label: 'Day' },
+    { id: 'agenda', label: 'Agenda' },
+  ],
+  reminders: [
+    { id: 'list', label: 'List' },
+    { id: 'focus', label: 'Focus' },
+  ],
+  notes: [
+    { id: 'card', label: 'Card' },
+    { id: 'paper', label: 'Paper' },
+  ],
+  'game-center': [
+    { id: 'trophies', label: 'Trophies' },
+    { id: 'stats', label: 'Stats' },
   ],
 };
 
@@ -185,6 +222,15 @@ const ICONS = {
   scan: `<path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5"/><path d="M4 12h16"/>`,
   heart: `<path d="M12 20.2S4 15.4 4 9.6a4.4 4.4 0 0 1 8-2.5 4.4 4.4 0 0 1 8 2.5c0 5.8-8 10.6-8 10.6Z"/>`,
   star: `<path d="m12 3.6 2.6 5.4 5.9.8-4.3 4.2 1 5.9-5.2-2.8L6.8 20l1-5.9-4.3-4.2 5.9-.8Z"/>`,
+  trophy: `<path d="M7 4h10v5a5 5 0 0 1-10 0Z"/><path d="M7 6H4v1.5A3.5 3.5 0 0 0 7.5 11M17 6h3v1.5A3.5 3.5 0 0 1 16.5 11M12 14v3.5M8.5 20.5h7M10 17.5h4"/>`,
+  brightness: `<circle cx="12" cy="12" r="4"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7"/>`,
+  expand: `<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>`,
+  alarm: `<circle cx="12" cy="13" r="7.5"/><path d="M12 9v4.2l2.7 1.6M5 4.5 3 6.5M19 4.5l2 2M7 20l-1.5 1.5M17 20l1.5 1.5"/>`,
+  keyboard: `<rect x="2.8" y="6" width="18.4" height="12" rx="2.6"/><path d="M6.5 10h.1M10 10h.1M13.5 10h.1M17 10h.1M6.5 13.5h.1M17.5 13.5h.1M9.5 14h5"/>`,
+  rotate: `<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4.5V9h-4.5"/>`,
+  focus: `<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8.4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2"/>`,
+  bluetooth: `<path d="m7 7 10 10-5 4V3l5 4L7 17"/>`,
+  battery: `<rect x="3" y="7.5" width="16" height="9" rx="2.5"/><path d="M21.5 10.5v3M6.5 10.5v3M10 10.5v3M13.5 10.5v3"/>`,
   sunrise: `<path d="M3.5 18.5h17M6.5 15.5a5.5 5.5 0 0 1 11 0M12 3v4M5.2 8.2l1.6 1.6M18.8 8.2l-1.6 1.6M2.5 21h19"/>`,
   sunset: `<path d="M3.5 18.5h17M6.5 15.5a5.5 5.5 0 0 1 11 0M12 3v4M5.2 8.2l1.6 1.6M18.8 8.2l-1.6 1.6M2.5 21h19"/><path d="m9.5 6.5 2.5-3 2.5 3"/>`,
   compass: `<circle cx="12" cy="12" r="8.6"/><path d="m15.5 8.5-2.1 4.9-4.9 2.1 2.1-4.9Z"/>`,
@@ -1132,6 +1178,8 @@ export class SoundscapeEngine {
     this.baseTs = 0;
     this.ctx = null;
     this.master = null;
+    this.analyser = null;
+    this._levels = null;
     this.trackInput = null;
     this.trackNodes = [];
     this._noise = null;
@@ -1142,6 +1190,25 @@ export class SoundscapeEngine {
     this.onUpdate = typeof onUpdate === 'function' ? onUpdate : null;
     this.listeners = new Set();
     this._setupMediaSession();
+  }
+
+  /** Real output levels (0..1) from the live audio graph. Returns zeros while paused. */
+  getLevels(count = 5) {
+    const out = new Array(count).fill(0);
+    if (!this.playing || this.muted || !this.analyser || !this._levels) return out;
+    try {
+      this.analyser.getByteFrequencyData(this._levels);
+      const n = this._levels.length;
+      for (let i = 0; i < count; i++) {
+        const a = Math.floor((i / count) * n * 0.72);
+        const b = Math.max(a + 1, Math.floor(((i + 1) / count) * n * 0.72));
+        let sum = 0;
+        for (let k = a; k < b; k++) sum += this._levels[k];
+        const avg = sum / Math.max(1, b - a) / 255;
+        out[i] = Math.min(1, Math.max(0, avg * 1.35));
+      }
+    } catch (_) { /* analyser not ready */ }
+    return out;
   }
 
   subscribe(fn) {
@@ -1177,7 +1244,12 @@ export class SoundscapeEngine {
       this.ctx = new AC();
       this.master = this.ctx.createGain();
       this.master.gain.value = this.muted ? 0 : this.volume;
-      this.master.connect(this.ctx.destination);
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 128;
+      this.analyser.smoothingTimeConstant = 0.78;
+      this.master.connect(this.analyser);
+      this.analyser.connect(this.ctx.destination);
+      this._levels = new Uint8Array(this.analyser.frequencyBinCount);
     } catch (err) {
       console.warn('[audio] Web Audio unavailable.', err);
       this.ctx = null;
@@ -1432,8 +1504,10 @@ export class SoundscapeEngine {
     this._stopTicker();
     this.playing = false;
     this._teardownNodes(0.02);
-    try { if (this.ctx) this.ctx.close(); } catch (_) { /* ignore */ }
+          try { if (this.ctx) this.ctx.close(); } catch (_) { /* ignore */ }
     this.ctx = null;
+    this.analyser = null;
+    this._levels = null;
   }
 
   _startTicker() {
@@ -1497,7 +1571,7 @@ export class SoundscapeEngine {
 }
 
 /* ==========================================================================
-   1. Ambient Home face — unavailable card
+   1. Ambient Home face — clock, quick tiles and live status pills
    ========================================================================== */
 function createHomeFace(ctx = {}) {
   const el = document.createElement('section');
@@ -1506,19 +1580,108 @@ function createHomeFace(ctx = {}) {
   el.dataset.variant = normalizeVariant('home', ctx.variant);
   el.setAttribute('aria-label', 'Ambient Home');
   el.innerHTML = `
-    <div class="face-inner home-empty-inner">
-      <div class="glass-card home-unavailable">
-        <span class="home-unavailable__icon" aria-hidden="true">${icon('home', 36, 1.6)}</span>
-        <strong class="home-unavailable__title">Home is not available to HorizonOS yet</strong>
-        <p class="home-unavailable__text">Control of lights, climate, and other devices will live here in a future update.</p>
+    <div class="face-inner sf-inner sf-home">
+      <div class="sf-home__panel">
+        <div class="sf-home__main">
+          <div class="sf-home__clock">
+            <span class="sf-kicker">${icon('home', 14)} Ambient Home</span>
+            <div class="sf-home__time"><strong data-hm>--:--</strong><small data-ap></small></div>
+            <span class="sf-home__date" data-hd>&nbsp;</span>
+          </div>
+          <div class="sf-home__tiles">
+            <button class="sf-home-tile" type="button" data-act="frame"><span>${icon('photo', 18)}</span><b>Picture Frame</b><small data-pcount>Photos</small></button>
+            <button class="sf-home-tile" type="button" data-act="music"><span>${icon('music', 18)}</span><b>Music</b><small data-music>Soundscapes</small></button>
+            <button class="sf-home-tile" type="button" data-act="weather"><span>${icon('cloud', 18)}</span><b>Weather</b><small data-weather>Forecast</small></button>
+            <button class="sf-home-tile" type="button" data-act="alarms"><span>${icon('alarm', 18)}</span><b>Alarms</b><small data-alarms>Clock</small></button>
+          </div>
+        </div>
+        <div class="sf-home__pills">
+          <span class="sf-home-pill" data-alarm-pill>${icon('alarm', 13)}<b>No alarms</b></span>
+          <span class="sf-home-pill" data-timer-pill hidden>${icon('timer', 13)}<b>Timer</b></span>
+        </div>
       </div>
     </div>`;
+
+  const refs = {
+    hm: el.querySelector('[data-hm]'),
+    ap: el.querySelector('[data-ap]'),
+    hd: el.querySelector('[data-hd]'),
+    pcount: el.querySelector('[data-pcount]'),
+    music: el.querySelector('[data-music]'),
+    weather: el.querySelector('[data-weather]'),
+    alarms: el.querySelector('[data-alarms]'),
+    alarmPill: el.querySelector('[data-alarm-pill] b'),
+    timerPill: el.querySelector('[data-timer-pill]'),
+    timerText: el.querySelector('[data-timer-pill] b'),
+  };
+
+  const renderClock = () => {
+    const now = new Date();
+    const h12 = now.getHours() % 12 || 12;
+    refs.hm.textContent = `${h12}:${pad2(now.getMinutes())}`;
+    refs.ap.textContent = now.getHours() >= 12 ? 'PM' : 'AM';
+    refs.hd.textContent = `${WEEKDAYS_LONG[now.getDay()]}, ${MONTHS_LONG[now.getMonth()]} ${now.getDate()}`;
+  };
+  const renderLive = () => {
+    const state = ctx.state || {};
+    const now = Date.now();
+    const alarms = (state.alarms || []).filter((a) => a.enabled !== false && a.on !== false);
+    let nextAlarm = null;
+    for (const a of alarms) {
+      const [h, m] = String(a.time || '07:00').split(':').map(Number);
+      const d = new Date();
+      d.setHours(h || 0, m || 0, 0, 0);
+      if (d.getTime() <= now) d.setDate(d.getDate() + 1);
+      if (!nextAlarm || d < nextAlarm.at) nextAlarm = { at: d, a };
+    }
+    if (refs.alarmPill) refs.alarmPill.textContent = nextAlarm ? `Next alarm ${String(nextAlarm.a.time || '').padStart(5, '0')}` : 'No alarms';
+    if (refs.alarms) refs.alarms.textContent = nextAlarm ? `Next ${String(nextAlarm.a.time || '').padStart(5, '0')}` : 'Clock';
+    const timer = state.timer || {};
+    const left = timer.running ? Math.max(0, (timer.endsAt || 0) - now) : (timer.remainingMs || 0);
+    if (refs.timerPill) {
+      const show = timer.running && left > 0;
+      refs.timerPill.hidden = !show;
+      if (show) {
+        const total = Math.ceil(left / 1000);
+        refs.timerText.textContent = `Timer ${Math.floor(total / 60)}:${pad2(total % 60)}`;
+      }
+    }
+    if (refs.pcount) {
+      const snap = ctx.photos?.snapshot?.();
+      const total = snap?.items?.length ?? (state.photos || []).length;
+      refs.pcount.textContent = `${total} photo${total === 1 ? '' : 's'}`;
+    }
+    if (refs.weather) {
+      const cur = ctx.weather?.data?.current;
+      if (cur) {
+        const u = state.units?.temp === 'C' ? 'C' : 'F';
+        refs.weather.textContent = `${convertTemp(cur.temp, u)}°${u}`;
+      }
+    }
+    const musicPlaying = ctx.sound?.state?.playing;
+    if (refs.music) refs.music.textContent = musicPlaying ? (ctx.sound.state.track?.title || 'Playing') : 'Soundscapes';
+  };
+
+  el.addEventListener('click', (e) => {
+    const btn = e.target.closest('.sf-home-tile');
+    if (!btn) return;
+    e.stopPropagation();
+    const act = btn.dataset.act;
+    if (act === 'frame') ctx.host?.startPictureFrame?.();
+    else if (act === 'music') ctx.host?.openApp?.('music');
+    else if (act === 'weather') ctx.host?.openApp?.('weather');
+    else if (act === 'alarms') ctx.host?.openClock?.('alarms');
+  });
+
+  const timer = setInterval(() => { renderClock(); renderLive(); }, 1000);
+  renderClock();
+  renderLive();
   return {
     id: 'home',
     el,
-    setActive() {},
+    setActive() { renderClock(); renderLive(); },
     setVariant(next) { el.dataset.variant = normalizeVariant('home', next); },
-    destroy() {},
+    destroy() { clearInterval(timer); },
   };
 }
 
@@ -1580,6 +1743,7 @@ function createPhotoFace(ctx) {
     const layer = layers[targetIdx];
     const img = imgs[targetIdx];
     layer.style.background = item.gradient || '';
+    layer.style.setProperty('--photo-src', `url("${new URL(String(item.src), document.baseURI).href.replace(/"/g, '%22')}")`);
     layer.style.zIndex = '2';
     img.alt = item.name || 'Photo';
     img.src = item.src;
@@ -1961,10 +2125,9 @@ function normalizeOkSurf(raw) {
 
 function buildSampleNews(now = Date.now()) {
   const items = [
-    { title: 'Today’s top stories appear here when HorizonOS is online', summary: 'Connect this device to the internet to load today’s headlines from BBC News and other live sources.', category: 'News', source: 'Offline sample' },
-    { title: 'Weather, photos, and news faces still work offline', summary: 'The last weather forecast, your saved photos, saved music, and notes keep working without a connection.', category: 'Tips', source: 'Offline sample' },
-    { title: 'Hold the bottom dock to browse, add, or reorder faces', summary: 'Swipe between faces, swipe up to remove one, hold a card to reorder, and tap the plus button to add faces.', category: 'Tips', source: 'Offline sample' },
-    { title: 'Swipe up on the bottom dock to open the Launchpad', summary: 'The Launchpad shows every app. Open your photos, notes, music, weather, and the Customizer from one place.', category: 'Tips', source: 'Offline sample' },
+    { title: 'This device is offline', summary: 'New stories load here automatically when the connection returns.', category: 'Status', source: 'Offline' },
+    { title: 'Saved weather, photos, music, and notes stay available', summary: 'The last forecast and everything saved on this device keep working without a connection.', category: 'Offline', source: 'Offline' },
+    { title: 'Live headlines load from BBC News and other sources', summary: 'Stories appear as soon as this device has an internet connection.', category: 'News', source: 'Offline' },
   ];
   return {
     items: items.map((it, i) => ({
@@ -1977,7 +2140,7 @@ function buildSampleNews(now = Date.now()) {
       publishedAt: now - i * 3600 * 1000,
       category: it.category,
     })),
-    source: 'Offline sample',
+    source: 'Offline',
     live: false,
     fetchedAt: now,
   };
@@ -2176,7 +2339,7 @@ function createNewsFace(ctx) {
     const item = stories[activeIndex];
     if (!item) return;
     refs.heroTitle.textContent = item.title;
-    refs.heroSummary.textContent = item.summary || 'Tap “Read story” to open the full article from the source.';
+    refs.heroSummary.textContent = item.summary || 'Open the source to read the full story.';
     refs.heroSource.textContent = item.source || 'News';
     refs.heroCat.textContent = item.category || 'Top stories';
     refs.heroTime.textContent = timeAgo(item.publishedAt);
@@ -2241,7 +2404,7 @@ function createNewsFace(ctx) {
     if (stories.length === 0) stories = buildSampleNews().items.slice(0, limit);
     if (activeIndex >= stories.length) activeIndex = 0;
     const online = navigator.onLine !== false;
-    refs.source.textContent = data.live ? `${data.source || 'Live news'} · ${online ? 'Live' : 'Cached'}` : 'Offline sample';
+    refs.source.textContent = data.live ? `${data.source || 'Live news'} · ${online ? 'Live' : 'Cached'}` : 'Offline';
     refs.source.classList.toggle('is-offline', !data.live || !online);
     renderHero();
     renderList();
@@ -2317,13 +2480,165 @@ function createNewsFace(ctx) {
 /* ==========================================================================
    Face factory
    ========================================================================== */
+function createDataFace(type, ctx) {
+  const el = document.createElement('section');
+  el.className = `face face--stack face--${type}`;
+  el.dataset.face = type;
+  el.dataset.variant = normalizeVariant(type, ctx.variant);
+  el.setAttribute('aria-label', FACE_DEFS.find((d) => d.id === type)?.title || 'Stack');
+  let active = false;
+  let variant = normalizeVariant(type, ctx.variant);
+  const state = ctx.state || {};
+  const unit = () => (state.units?.temp === 'C' ? 'C' : 'F');
+
+  const render = () => {
+    const now = new Date();
+    const h12 = now.getHours() % 12 || 12;
+    const mm = pad2(now.getMinutes());
+    const ampm = now.getHours() >= 12 ? 'PM' : 'AM';
+    const dateLong = `${WEEKDAYS_LONG[now.getDay()]}, ${MONTHS_LONG[now.getMonth()]} ${now.getDate()}`;
+    const iso = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+    el.dataset.variant = variant;
+    let body = '';
+    if (type === 'analog') {
+      let ticks = '';
+      for (let i = 0; i < 60; i++) {
+        const major = i % 5 === 0;
+        const a = (i * 6 * Math.PI) / 180;
+        const r1 = major ? 40 : 43.5;
+        ticks += `<line x1="${(50 + Math.sin(a) * r1).toFixed(2)}" y1="${(50 - Math.cos(a) * r1).toFixed(2)}" x2="${(50 + Math.sin(a) * 46).toFixed(2)}" y2="${(50 - Math.cos(a) * 46).toFixed(2)}" class="sf-tick${major ? ' is-major' : ''}"/>`;
+      }
+      body = `
+        <div class="sf-analog-wrap">
+          <div class="sf-analog">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+              <circle cx="50" cy="50" r="48" class="sf-dial"/>
+              ${ticks}
+              <line class="sf-hand sf-hour" x1="50" y1="54" x2="50" y2="27"/>
+              <line class="sf-hand sf-min" x1="50" y1="56" x2="50" y2="17"/>
+              <line class="sf-hand sf-sec" x1="50" y1="58" x2="50" y2="13"/>
+              <circle cx="50" cy="50" r="2.8" class="sf-pin"/>
+            </svg>
+          </div>
+          <div class="sf-analog-side"><strong>${h12}:${mm}</strong><small>${ampm}</small><span>${dateLong}</span></div>
+        </div>`;
+    } else if (type === 'digital') {
+      body = `
+        <div class="sf-digital">
+          <span class="sf-kicker">${icon('clock', 14)} Local time</span>
+          <div class="sf-digital__time"><strong data-sf-time>${h12}:${mm}</strong><small>${ampm}</small></div>
+          <span class="sf-digital__date">${dateLong}</span>
+        </div>`;
+    } else if (type === 'modular') {
+      const cur = ctx.weather?.data?.current;
+      const cond = cur ? weatherCondition(cur.code, cur.isDay) : null;
+      const temp = cur ? `${convertTemp(cur.temp, unit())}°${unit()}` : '--°';
+      const ev = (state.calendar?.events || []).filter((e) => e.date === iso).sort((a, b) => (a.time || '').localeCompare(b.time || ''))[0];
+      const rem = (state.reminders || []).find((r) => !r.done);
+      body = `
+        <div class="sf-modular">
+          <div class="sf-mod sf-mod--time"><strong>${h12}:${mm}</strong><small>${ampm}</small></div>
+          <div class="sf-mod sf-mod--date"><span>${WEEKDAYS_SHORT[now.getDay()]}</span><strong>${now.getDate()}</strong><small>${MONTHS_SHORT[now.getMonth()]}</small></div>
+          <div class="sf-mod sf-mod--weather"><span>${cond ? weatherIcon(cond.kind, 'wicon') : ''}<small>${cond ? cond.label : 'Weather'}</small></span><strong>${temp}</strong></div>
+          <div class="sf-mod sf-mod--next"><span>${icon(ev ? 'calendar' : 'bell', 14)} <small>${ev ? (ev.time ? ev.time + ' · ' : '') + ev.title : (rem ? rem.text : 'All clear')}</small></span><strong>${ev ? 'Up next' : 'Reminders'}</strong></div>
+        </div>`;
+    } else if (type === 'calendar') {
+      const events = (state.calendar?.events || []).filter((e) => e.date === iso).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+      body = `
+        <div class="sf-cal">
+          <div class="sf-cal__date"><small>${WEEKDAYS_LONG[now.getDay()]}</small><strong>${now.getDate()}</strong><span>${MONTHS_LONG[now.getMonth()]}</span></div>
+          <div class="sf-cal__list">
+            <span class="sf-kicker">${icon('calendar', 13)} Today</span>
+            ${events.length ? events.slice(0, 4).map((e) => `<span class="sf-cal__row"><i>${e.time || 'All day'}</i><b>${escapeHTML(e.title)}</b></span>`).join('') : '<span class="sf-cal__empty">No events today</span>'}
+          </div>
+        </div>`;
+    } else if (type === 'reminders') {
+      const open = (state.reminders || []).filter((r) => !r.done);
+      body = `
+        <div class="sf-rem">
+          <span class="sf-kicker">${icon('bell', 13)} Reminders</span>
+          <strong class="sf-rem__count">${open.length ? open[0].text : 'All clear'}</strong>
+          ${open.length > 1 ? open.slice(1, 4).map((r) => `<span class="sf-rem__row"><i></i>${escapeHTML(r.text)}</span>`).join('') : `<span class="sf-rem__row sf-rem__row--muted"><i></i>${open.length ? 'Nothing else open' : 'No open reminders'}</span>`}
+        </div>`;
+    } else if (type === 'notes') {
+      const note = (state.notes || [])[0];
+      body = `
+        <div class="sf-note">
+          <span class="sf-kicker">${icon('edit', 13)} Latest note</span>
+          <strong>${escapeHTML(note?.title || (note ? 'Untitled note' : 'No notes yet'))}</strong>
+          <p>${escapeHTML((note?.body || '').replace(/\s+/g, ' ').trim().slice(0, 180) || (note ? 'This note is empty.' : 'Notes you write appear here.'))}</p>
+        </div>`;
+    } else if (type === 'game-center') {
+      const g = state.games || {};
+      const stats = g.stats || {};
+      const scores = g.scores || {};
+      const ach = Array.isArray(g.achievements) ? g.achievements : [];
+      body = `
+        <div class="sf-gc">
+          <span class="sf-kicker">${icon('trophy', 13)} Game Center</span>
+          <div class="sf-gc__main">
+            <div><strong>${stats.wins || 0}</strong><small>Wins</small></div>
+            <div><strong>${stats.played || 0}</strong><small>Played</small></div>
+            <div><strong>${ach.length}</strong><small>Trophies</small></div>
+          </div>
+          <div class="sf-gc__best"><span>Top scores</span><b>${scores.game2048Best || '--'}</b><b>${scores.mathBest || '--'}</b><b>${scores.memoryBest ? scores.memoryBest + 'mv' : '--'}</b></div>
+        </div>`;
+    }
+    el.innerHTML = `<div class="face-inner sf-inner" data-sf="${type}">${body}</div>`;
+    if (type === 'analog') updateAnalog();
+  };
+
+  const updateAnalog = () => {
+    const now = new Date();
+    const set = (sel, deg) => {
+      const n = el.querySelector(sel);
+      if (n) n.style.transform = `rotate(${deg}deg)`;
+    };
+    set('.sf-sec', now.getSeconds() * 6 + now.getMilliseconds() * 0.006);
+    set('.sf-min', now.getMinutes() * 6 + now.getSeconds() * 0.1);
+    set('.sf-hour', (now.getHours() % 12) * 30 + now.getMinutes() * 0.5);
+  };
+
+  render();
+  const timer = window.setInterval(() => {
+    if (!active) return;
+    if (type === 'analog') updateAnalog();
+    else {
+      const t = el.querySelector('[data-sf-time]');
+      const now = new Date();
+      const h12 = now.getHours() % 12 || 12;
+      const next = `${h12}:${pad2(now.getMinutes())}`;
+      if (t && t.textContent !== next) { t.textContent = next; if (type === 'modular' || type === 'calendar' || type === 'reminders' || type === 'notes' || type === 'game-center') render(); }
+    }
+  }, 1000);
+  const unsubs = [];
+  if (ctx.weather?.subscribe) unsubs.push(ctx.weather.subscribe(() => { if (active) render(); }));
+  return {
+    id: type,
+    el,
+    setActive(isActive) { active = !!isActive; if (active) render(); },
+    setVariant(next) { variant = normalizeVariant(type, next); render(); },
+    refresh() { render(); },
+    destroy() { window.clearInterval(timer); unsubs.forEach((u) => { try { u(); } catch (_) { /* ignore */ } }); },
+  };
+}
+
 export function mountFace(id, ctx = {}) {
   switch (id) {
     case 'photo': return createPhotoFace(ctx);
     case 'weather': return createWeatherFace(ctx);
     case 'news': return createNewsFace(ctx);
-    case 'home':
-    default: return createHomeFace(ctx);
+    case 'home': return createHomeFace(ctx);
+    case 'analog':
+    case 'digital':
+    case 'modular':
+    case 'calendar':
+    case 'reminders':
+    case 'notes':
+    case 'game-center':
+      return createDataFace(id, ctx);
+    default:
+      return createHomeFace(ctx);
   }
 }
 

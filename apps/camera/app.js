@@ -42,7 +42,6 @@ export default {
           <div class="cam-bottom">
             <span class="cam-saved${saved ? ' is-visible' : ''}" id="cam-saved">${escapeHTML(saved)}</span>
             <button class="cam-shutter ripple-host" type="button" data-cam-shoot ${live ? '' : 'disabled'} aria-label="Take photo"><span></span></button>
-            <span class="cam-hint">Swipe up from the bottom to close</span>
           </div>
         </div>`;
       const video = root.querySelector('#cam-video');

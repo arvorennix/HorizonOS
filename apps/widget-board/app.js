@@ -1,152 +1,586 @@
 import {
-  appbar, icon, escapeHTML, weatherIcon, weatherCondition, convertTemp, tempUnitLabel, pad2, localISO, switchRow,
+  icon, escapeHTML, weatherIcon, weatherCondition, convertTemp, tempUnitLabel, pad2, localISO, uid,
 } from '../shared.js';
 
-const WIDGETS = [
-  { id: 'clock', label: 'Clock', sub: 'Time and date' },
-  { id: 'weather', label: 'Weather', sub: 'Current conditions' },
-  { id: 'apps', label: 'Quick apps', sub: 'Four one-tap apps' },
-  { id: 'calendar', label: 'Calendar', sub: 'Today’s events' },
-  { id: 'reminders', label: 'Reminders', sub: 'Your next open tasks' },
+const COLS = 5;
+const ROWS = 6;
+const HOLD_MS = 520;
+const DRAG_SLOP = 9;
+
+const WIDGET_DEFS = [
+  { type: 'clock', label: 'Clock', icon: 'clock', sub: 'Time and date' },
+  { type: 'weather', label: 'Weather', icon: 'cloud', sub: 'Live conditions' },
+  { type: 'apps', label: 'Quick apps', icon: 'grid', sub: 'App icons' },
+  { type: 'calendar', label: 'Calendar', icon: 'calendar', sub: 'Today’s events' },
+  { type: 'reminders', label: 'Reminders', icon: 'bell', sub: 'Open tasks' },
+  { type: 'notes', label: 'Notes', icon: 'edit', sub: 'Latest note' },
+  { type: 'photo', label: 'Photo', icon: 'photo', sub: 'Picture frame' },
 ];
-const QUICK_APPS = ['weather', 'calendar', 'notes', 'music'];
+
+const SPANS = {
+  clock: [2, 2],
+  weather: [3, 2],
+  apps: [2, 2],
+  calendar: [3, 2],
+  reminders: [2, 2],
+  notes: [2, 2],
+  photo: [3, 2],
+};
+
+const QUICK_APPS = [
+  { id: 'weather', label: 'Weather' },
+  { id: 'notes', label: 'Notes' },
+  { id: 'music', label: 'Music' },
+  { id: 'calendar', label: 'Calendar' },
+];
+
+/** First-fit packing on the fixed 5 × 6 grid. Returns null when an item cannot fit. */
+function pack(items) {
+  const grid = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+  const out = [];
+  for (const item of items) {
+    const span = SPANS[item.type];
+    if (!span) continue;
+    const [w, h] = span;
+    let placed = false;
+    for (let r = 0; r <= ROWS - h && !placed; r += 1) {
+      for (let c = 0; c <= COLS - w && !placed; c += 1) {
+        let ok = true;
+        for (let rr = r; rr < r + h && ok; rr += 1) {
+          for (let cc = c; cc < c + w; cc += 1) {
+            if (grid[rr][cc]) { ok = false; break; }
+          }
+        }
+        if (!ok) continue;
+        for (let rr = r; rr < r + h; rr += 1) {
+          for (let cc = c; cc < c + w; cc += 1) grid[rr][cc] = true;
+        }
+        out.push({ ...item, col: c + 1, row: r + 1, w, h });
+        placed = true;
+      }
+    }
+    if (!placed) return null;
+  }
+  return out;
+}
+
+/** Pack as many items as fit, keeping state clean if saved data is too dense. */
+function fitItems(items) {
+  const kept = [];
+  for (const item of items) {
+    if (pack([...kept, item])) kept.push(item);
+  }
+  return kept;
+}
+
+function formatEventTime(t) {
+  if (!t) return 'All day';
+  const [h, m] = String(t).split(':').map(Number);
+  if (!Number.isFinite(h)) return 'All day';
+  return `${h % 12 || 12}:${pad2(m || 0)} ${h >= 12 ? 'PM' : 'AM'}`;
+}
 
 export default {
   id: 'widget-board',
   name: 'Widget Board',
-  blurb: 'A photo grid with live widgets',
+  blurb: 'Your widgets, on your photos',
   accent: '#bf5af2',
   mount(root, ctx) {
     const state = ctx.state;
-    const defaults = { bgId: '', visible: { clock: true, weather: true, apps: true, calendar: true, reminders: true } };
-    state.widgetBoard = { ...defaults, ...(state.widgetBoard || {}), visible: { ...defaults.visible, ...(state.widgetBoard?.visible || {}) } };
-    let editing = false;
-    let unsubWeather = null;
-    let clockTimer = 0;
+    const raw = state.widgetBoard && typeof state.widgetBoard === 'object' ? state.widgetBoard : {};
+    const wb = { bgId: typeof raw.bgId === 'string' ? raw.bgId : '', items: [] };
+    if (Array.isArray(raw.items)) {
+      wb.items = fitItems(raw.items.filter((it) => it && typeof it === 'object' && SPANS[it.type]).map((it) => ({
+        id: String(it.id || uid('wbd')),
+        type: it.type,
+      })));
+    }
+    state.widgetBoard = wb;
 
-    const now = new Date();
-    const todayISO = localISO(now);
+    let editing = false;
+    let settled = false;
+    let settleTimer = 0;
+    let recentId = null;
+    let trayNote = '';
+    let noteTimer = 0;
+    let recentTimer = 0;
+    let clockTimer = 0;
+    let longTimer = 0;
+    let longStart = null;
+    let suppressClickUntil = 0;
+    let drag = null;
+    let unsubWeather = null;
+    let unsubPhotos = null;
+    let destroyed = false;
+
     const unit = () => (state.units?.temp === 'C' ? 'C' : 'F');
 
-    const boardHTML = () => {
+    const currentPhoto = () => {
       const snap = ctx.photos.snapshot();
-      const bg = (state.widgetBoard.bgId && snap.items.find((it) => it.id === state.widgetBoard.bgId)) || snap.current || snap.items[0];
-      const v = state.widgetBoard.visible;
-      const t = now;
-      const events = (state.calendar?.events || []).filter((e) => e.date === todayISO).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-      const reminders = (state.reminders || []).filter((r) => !r.done).slice(0, 3);
-      const data = ctx.weather.data;
-      const cur = data?.current;
-      const cond = cur ? weatherCondition(cur.code, cur.isDay) : null;
-
-      const widget = (id, cls, inner) => v[id] ? `<section class="wb-widget ${cls}" data-wb-widget="${id}">${inner}</section>` : '';
-
-      return `
-        <div class="wb-board" id="wb-board" style="--wb-art:${bg?.gradient || 'linear-gradient(135deg,#16222c,#314b58)'}">
-          ${bg ? `<img class="wb-board__bg" src="${escapeHTML(bg.src)}" alt="" decoding="async">` : ''}
-          <span class="wb-board__shade" aria-hidden="true"></span>
-          <div class="wb-grid" aria-label="Widget grid, 5 columns by 6 rows">
-            ${widget('clock', 'wb-w--clock', `
-              <span class="wb-widget__glass"></span>
-              <div class="wb-clock"><strong id="wb-time">${t.getHours() % 12 || 12}:${pad2(t.getMinutes())}</strong><small id="wb-ampm">${t.getHours() >= 12 ? 'PM' : 'AM'}</small></div>
-              <span class="wb-sub" id="wb-date">${t.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</span>`)}
-            ${widget('weather', 'wb-w--weather', `
-              <span class="wb-widget__glass"></span>
-              <div class="wb-weather__top"><span class="wb-eyebrow">${icon('mapPin', 11)} ${escapeHTML((data?.location?.name || 'Local').split(',')[0])}</span><span>${cur ? weatherIcon(cond.kind, 'wicon') : ''}</span></div>
-              <div class="wb-weather__temp">${cur ? `<strong>${convertTemp(cur.temp, unit())}°</strong><small>${tempUnitLabel(unit())}</small>` : `<strong>--°</strong>`}</div>
-              <span class="wb-sub">${cond ? escapeHTML(cond.label) : 'Loading forecast…'}</span>`)}
-            ${widget('apps', 'wb-w--apps', `
-              <span class="wb-widget__glass"></span>
-              <span class="wb-eyebrow">${icon('grid', 11)} Quick apps</span>
-              <div class="wb-quick">
-                ${QUICK_APPS.map((id) => `<button class="wb-quick__app ripple-host" type="button" data-wb-app="${id}" aria-label="Open ${id}"><img src="apps/icons/${id}.png" alt=""><span>${id === 'weather' ? 'Weather' : id === 'calendar' ? 'Calendar' : id === 'notes' ? 'Notes' : 'Music'}</span></button>`).join('')}
-              </div>`)}
-            ${widget('calendar', 'wb-w--calendar', `
-              <span class="wb-widget__glass"></span>
-              <span class="wb-eyebrow">${icon('calendar', 11)} Today</span>
-              <strong class="wb-cal__date">${t.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</strong>
-              <div class="wb-cal__list">
-                ${events.length ? events.slice(0, 2).map((e) => `<span class="wb-cal__row"><i>${escapeHTML(e.time || '—')}</i><span>${escapeHTML(e.title)}</span></span>`).join('') : '<span class="wb-sub">No events today</span>'}
-              </div>`)}
-            ${widget('reminders', 'wb-w--reminders', `
-              <span class="wb-widget__glass"></span>
-              <span class="wb-eyebrow">${icon('bell', 11)} Reminders</span>
-              <div class="wb-rem__list">
-                ${reminders.length ? reminders.map((r) => `<span class="wb-rem__row"><i></i><span>${escapeHTML(r.text)}</span></span>`).join('') : '<span class="wb-sub">All clear. Nothing open.</span>'}
-              </div>`)}
-          </div>
-        </div>`;
+      if (wb.bgId) {
+        const picked = snap.items.find((it) => it.id === wb.bgId);
+        if (picked) return picked;
+      }
+      return snap.current || snap.items[0] || null;
     };
 
-    const editHTML = () => `
-      <aside class="app-card wb-panel">
-        <div class="wb-panel__head">
-          <div><span class="app-eyebrow">${icon('palette', 13)} Board setup</span><h2>Photo background</h2></div>
+    const banner = (text) => {
+      trayNote = text;
+      window.clearTimeout(noteTimer);
+      noteTimer = window.setTimeout(() => {
+        trayNote = '';
+        const el = root.querySelector('.wbd-tray__note');
+        if (el) { el.textContent = ''; el.classList.remove('is-visible'); }
+        const tray = root.querySelector('.wbd-tray');
+        if (tray) tray.classList.remove('is-shake');
+      }, 2400);
+    };
+
+    const widgetHTML = (p, now) => {
+      const attrs = `style="grid-column:${p.col} / span ${p.w};grid-row:${p.row} / span ${p.h};--wbd-i:${p.row * COLS + p.col}"`;
+      const remove = editing ? `<button class="wbd-remove ripple-host" type="button" data-wbd-remove="${escapeHTML(p.id)}" aria-label="Remove widget">${icon('close', 13, 2.6)}</button>` : '';
+      const fresh = p.id === recentId ? ' is-new' : '';
+      const base = `class="wbd-widget wbd-w-${p.type}${editing ? ' is-editable' : ''}${fresh}" data-wbd-widget="${escapeHTML(p.id)}" data-wbd-type="${p.type}" ${attrs}`;
+
+      if (p.type === 'clock') {
+        return `
+          <section ${base}>
+            <span class="wbd-glass" aria-hidden="true"></span>
+            ${remove}
+            <span class="wbd-eyebrow">${icon('clock', 12)} Clock</span>
+            <div class="wbd-clock">
+              <strong id="wbd-time">${now.getHours() % 12 || 12}:${pad2(now.getMinutes())}</strong>
+              <small id="wbd-ampm">${now.getHours() >= 12 ? 'PM' : 'AM'}</small>
+            </div>
+            <span class="wbd-sub" id="wbd-date">${escapeHTML(now.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))}</span>
+          </section>`;
+      }
+
+      if (p.type === 'weather') {
+        const data = ctx.weather.data;
+        const cur = data?.current;
+        const cond = cur ? weatherCondition(cur.code, cur.isDay) : null;
+        const today = data?.today;
+        const u = unit();
+        return `
+          <section ${base} data-wbd-open="weather">
+            <span class="wbd-glass" aria-hidden="true"></span>
+            ${remove}
+            <div class="wbd-wx__top">
+              <span class="wbd-eyebrow">${icon('mapPin', 12)} ${escapeHTML((data?.location?.name || 'Local').split(',')[0])}</span>
+              <span class="wbd-wx__icon">${cur ? weatherIcon(cond.kind, 'wicon wbd-wicon') : icon('cloud', 20)}</span>
+            </div>
+            <div class="wbd-wx__main">
+              <div class="wbd-wx__temp">${cur ? `<strong>${convertTemp(cur.temp, u)}°</strong><small>${tempUnitLabel(u)}</small>` : '<strong>--°</strong>'}</div>
+              <div class="wbd-wx__meta">
+                <strong>${cond ? escapeHTML(cond.label) : 'Loading…'}</strong>
+                ${today && cur ? `<small>H ${convertTemp(today.max, u)}° · L ${convertTemp(today.min, u)}°</small>` : ''}
+              </div>
+            </div>
+          </section>`;
+      }
+
+      if (p.type === 'apps') {
+        return `
+          <section ${base}>
+            <span class="wbd-glass" aria-hidden="true"></span>
+            ${remove}
+            <div class="wbd-quick" role="group" aria-label="Quick apps">
+              ${QUICK_APPS.map((a) => `
+                <button class="wbd-quick__app ripple-host" type="button" data-wbd-app="${a.id}" aria-label="Open ${a.label}">
+                  <img src="apps/icons/${a.id}.png" alt="" draggable="false" decoding="async">
+                </button>`).join('')}
+            </div>
+          </section>`;
+      }
+
+      if (p.type === 'calendar') {
+        const todayISO = localISO(now);
+        const events = (state.calendar?.events || [])
+          .filter((e) => e.date === todayISO)
+          .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+        const shown = events.slice(0, 2);
+        const more = events.length - shown.length;
+        return `
+          <section ${base} data-wbd-open="calendar">
+            <span class="wbd-glass" aria-hidden="true"></span>
+            ${remove}
+            <div class="wbd-cal__head">
+              <div>
+                <span class="wbd-eyebrow">${icon('calendar', 12)} Today</span>
+                <strong class="wbd-cal__date">${escapeHTML(now.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))}</strong>
+              </div>
+              <span class="wbd-cal__count">${events.length}</span>
+            </div>
+            <div class="wbd-cal__list">
+              ${shown.length
+                ? shown.map((e) => `<span class="wbd-cal__row"><i>${escapeHTML(formatEventTime(e.time))}</i><span>${escapeHTML(e.title)}</span></span>`).join('')
+                : '<span class="wbd-sub">No events today</span>'}
+              ${more > 0 ? `<span class="wbd-cal__more">+${more} more</span>` : ''}
+            </div>
+          </section>`;
+      }
+
+      if (p.type === 'reminders') {
+        const open = (state.reminders || []).filter((r) => !r.done).slice(0, 3);
+        return `
+          <section ${base} data-wbd-open="reminders">
+            <span class="wbd-glass" aria-hidden="true"></span>
+            ${remove}
+            <span class="wbd-eyebrow">${icon('bell', 12)} Reminders</span>
+            <div class="wbd-rem__list">
+              ${open.length
+                ? open.map((r) => `<span class="wbd-rem__row"><i aria-hidden="true"></i><span>${escapeHTML(r.text)}</span></span>`).join('')
+                : '<span class="wbd-sub">All clear</span>'}
+            </div>
+          </section>`;
+      }
+
+      if (p.type === 'notes') {
+        const notes = Array.isArray(state.notes) ? [...state.notes].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)) : [];
+        const top = notes[0];
+        const snippet = top ? (top.body || '').replace(/\s+/g, ' ').trim().slice(0, 90) : '';
+        return `
+          <section ${base} data-wbd-open="notes">
+            <span class="wbd-glass" aria-hidden="true"></span>
+            ${remove}
+            <span class="wbd-eyebrow">${icon('edit', 12)} Notes</span>
+            ${top ? `
+              <strong class="wbd-note__title">${escapeHTML(top.title || 'Untitled note')}</strong>
+              <p class="wbd-note__body">${escapeHTML(snippet || 'No text yet')}</p>` : `
+              <div class="wbd-note__empty">${icon('edit', 18)}<span>No notes yet</span></div>`}
+          </section>`;
+      }
+
+      if (p.type === 'photo') {
+        const snap = ctx.photos.snapshot();
+        const item = currentPhoto();
+        const taken = item?.takenAt ? new Date(item.takenAt) : null;
+        const dateLabel = taken && Number.isFinite(taken.getTime())
+          ? taken.toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' })
+          : now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+        return `
+          <section ${base} data-wbd-open="photo">
+            ${item ? `<img class="wbd-photo__img" src="${escapeHTML(item.src)}" alt="" decoding="async" draggable="false">` : ''}
+            <span class="wbd-photo__shade" aria-hidden="true"></span>
+            ${remove}
+            <div class="wbd-photo__meta">
+              <span class="wbd-eyebrow">${icon('photo', 12)} ${escapeHTML(item?.name || 'Photo')}</span>
+              <strong>${escapeHTML(dateLabel)}</strong>
+            </div>
+            ${snap.items.length > 1 ? `<span class="wbd-photo__count">${(snap.currentIndex || 0) + 1} / ${snap.items.length}</span>` : ''}
+          </section>`;
+      }
+      return '';
+    };
+
+    const trayHTML = () => {
+      const snap = ctx.photos.snapshot();
+      const have = new Set(wb.items.map((it) => it.type));
+      return `
+        <div class="wbd-tray__grab" aria-hidden="true"></div>
+        <div class="wbd-tray__head">
+          <div class="wbd-tray__titles">
+            <span class="wbd-tray__eyebrow">Edit board</span>
+            <strong>Widgets</strong>
+          </div>
+          <button class="wbd-done ripple-host" type="button" data-wbd-done>${icon('check', 15, 2.4)} Done</button>
         </div>
-        <div class="wb-bgs hide-scrollbar">
-          <button class="wb-bg ripple-host${!state.widgetBoard.bgId ? ' is-on' : ''}" type="button" data-wb-bg="" aria-label="Use current photo" aria-pressed="${!state.widgetBoard.bgId}"><span>${icon('photo', 18)}</span><small>Current</small></button>
-          ${ctx.photos.snapshot().items.map((it) => `
-            <button class="wb-bg ripple-host${state.widgetBoard.bgId === it.id ? ' is-on' : ''}" type="button" data-wb-bg="${escapeHTML(it.id)}" aria-label="Use ${escapeHTML(it.name)}" aria-pressed="${state.widgetBoard.bgId === it.id}">
-              <img src="${escapeHTML(it.src)}" alt="" loading="lazy" decoding="async"><small>${escapeHTML(it.name.split(' ')[0])}</small>
+        <div class="wbd-tray__row wbd-tray__widgets hide-scrollbar" role="group" aria-label="Widget types">
+          ${WIDGET_DEFS.map((w) => {
+            const on = have.has(w.type);
+            return `
+              <button class="wbd-chip${on ? ' is-added' : ''} ripple-host" type="button" data-wbd-add="${w.type}" ${on ? 'disabled' : ''} aria-pressed="${on}">
+                <span class="wbd-chip__icon">${icon(w.icon, 19)}</span>
+                <span class="wbd-chip__text"><strong>${w.label}</strong><small>${w.sub}</small></span>
+                <span class="wbd-chip__mark" aria-hidden="true">${icon(on ? 'check' : 'plus', 13, 2.4)}</span>
+              </button>`;
+          }).join('')}
+        </div>
+        <div class="wbd-tray__row wbd-tray__bgs hide-scrollbar" role="group" aria-label="Board background">
+          <button class="wbd-bg-btn${!wb.bgId ? ' is-on' : ''} ripple-host" type="button" data-wbd-bg="" aria-pressed="${!wb.bgId}">
+            <span class="wbd-bg-btn__art wbd-bg-btn__art--auto">${icon('sparkle', 16)}</span>
+            <small>Current</small>
+          </button>
+          ${snap.items.map((it) => `
+            <button class="wbd-bg-btn${wb.bgId === it.id ? ' is-on' : ''} ripple-host" type="button" data-wbd-bg="${escapeHTML(it.id)}" aria-pressed="${wb.bgId === it.id}" aria-label="Use ${escapeHTML(it.name)}">
+              <img class="wbd-bg-btn__art" src="${escapeHTML(it.src)}" alt="" loading="lazy" decoding="async" draggable="false">
+              <small>${escapeHTML(it.name.split(' ')[0])}</small>
             </button>`).join('')}
         </div>
-        <div class="wb-panel__head wb-panel__head--second"><div><span class="app-eyebrow">${icon('grid', 13)} Widgets</span><h2>Show on the 5 × 6 grid</h2></div></div>
-        <div class="wb-toggles">
-          ${WIDGETS.map((w) => switchRow('data-wb-toggle', w.id, w.label, w.sub, state.widgetBoard.visible[w.id])).join('')}
-        </div>
-        <p class="wb-panel__hint">The board fills all 30 cells: Clock 2×2, Weather 3×2, Quick apps 2×2, Calendar 3×2, Reminders 5×2. Saved on this device.</p>
-      </aside>`;
+        <p class="wbd-tray__note${trayNote ? ' is-visible' : ''}" aria-live="polite">${escapeHTML(trayNote)}</p>`;
+    };
 
     const render = () => {
-      const snap = ctx.photos.snapshot();
+      if (destroyed) return;
+      const oldWidgetsScroll = root.querySelector('.wbd-tray__widgets')?.scrollLeft || 0;
+      const oldBgsScroll = root.querySelector('.wbd-tray__bgs')?.scrollLeft || 0;
+      const now = new Date();
+      const bg = currentPhoto();
+      const placements = pack(wb.items) || [];
       root.innerHTML = `
-        <div class="app-page app-page--widgetboard">
-          ${appbar(this, 'Photo background · 5 × 6 grid · live widgets', `
-            <button class="app-btn ${editing ? 'app-btn--filled' : 'app-btn--tonal'} ripple-host" type="button" data-wb-edit>${icon(editing ? 'check' : 'edit', 15)} ${editing ? 'Done' : 'Edit board'}</button>`)}
-          <div class="app-body wb-body${editing ? ' is-editing' : ''}">
-            <div class="wb-stage">${boardHTML()}</div>
-            ${editing ? editHTML() : ''}
+        <div class="app-page app-page--widgetboard wbd-page" data-wbd-editing="${editing ? 'true' : 'false'}" data-wbd-settled="${settled ? 'true' : 'false'}">
+          <div class="wbd-bg" aria-hidden="true" style="--wbd-art:${bg?.gradient || 'linear-gradient(135deg,#101821 0%,#283b4a 55%,#57697a 100%)'}">
+            ${bg ? `<img class="wbd-bg__blur" src="${escapeHTML(bg.src)}" alt=""><img class="wbd-bg__img" src="${escapeHTML(bg.src)}" alt="">` : ''}
+            <span class="wbd-bg__shade"></span>
           </div>
+          <div class="wbd-grid" aria-label="Widget board">
+            ${placements.map((p) => widgetHTML(p, now)).join('')}
+          </div>
+          <button class="wbd-editbtn${editing ? ' is-hidden' : ''}" type="button" data-wbd-edit aria-label="Edit widgets">${icon('edit', 19)}</button>
+          <section class="wbd-tray${editing ? ' is-open' : ''}" aria-hidden="${editing ? 'false' : 'true'}" role="dialog" aria-label="Widget tray">
+            ${trayHTML()}
+          </section>
         </div>`;
+      const widgetsRow = root.querySelector('.wbd-tray__widgets');
+      const bgsRow = root.querySelector('.wbd-tray__bgs');
+      if (widgetsRow) widgetsRow.scrollLeft = oldWidgetsScroll;
+      if (bgsRow) bgsRow.scrollLeft = oldBgsScroll;
+    };
+
+    const markSettled = () => {
+      if (settled) return;
+      settled = true;
+      root.querySelector('.wbd-page')?.setAttribute('data-wbd-settled', 'true');
+    };
+
+    const persist = () => {
+      state.widgetBoard = { bgId: wb.bgId, items: wb.items.slice() };
+      ctx.host.persist();
+    };
+
+    const setEditing = (next) => {
+      if (editing === next) return;
+      editing = next;
+      if (!editing) {
+        if (drag) { drag = null; }
+      }
+      window.clearTimeout(longTimer);
+      longStart = null;
+      render();
+    };
+
+    const addWidget = (type) => {
+      if (!SPANS[type]) return;
+      if (wb.items.some((it) => it.type === type)) return;
+      const item = { id: uid('wbd'), type };
+      if (!pack([...wb.items, item])) {
+        banner('No room for another widget');
+        const tray = root.querySelector('.wbd-tray');
+        if (tray) {
+          tray.classList.remove('is-shake');
+          void tray.offsetWidth;
+          tray.classList.add('is-shake');
+        }
+        return;
+      }
+      wb.items.push(item);
+      recentId = item.id;
+      trayNote = '';
+      persist();
+      render();
+      window.clearTimeout(recentTimer);
+      recentTimer = window.setTimeout(() => {
+        recentId = null;
+        root.querySelector('.wbd-widget.is-new')?.classList.remove('is-new');
+      }, 720);
+    };
+
+    const removeWidget = (id) => {
+      wb.items = wb.items.filter((it) => it.id !== id);
+      trayNote = '';
+      persist();
+      render();
+    };
+
+    const quickSwap = (targetId) => {
+      if (!drag || !targetId || drag.id === targetId) return;
+      const from = wb.items.findIndex((it) => it.id === drag.id);
+      const to = wb.items.findIndex((it) => it.id === targetId);
+      if (from < 0 || to < 0) return;
+      const next = wb.items.slice();
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      if (!pack(next)) return;
+      wb.items = next;
+      persist();
+      render();
+      root.querySelector(`[data-wbd-widget="${CSS.escape(drag.id)}"]`)?.classList.add('is-dragging');
+    };
+
+    /* --------------------------------------------------------------- input */
+
+    const onPointerDown = (event) => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      if (event.target.closest('.wbd-tray')) return;
+      if (editing) {
+        const widgetEl = event.target.closest('.wbd-widget');
+        if (widgetEl && !event.target.closest('.wbd-remove') && !event.target.closest('.wbd-quick__app')) {
+          drag = {
+            id: widgetEl.dataset.wbdWidget,
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            moved: false,
+          };
+          return;
+        }
+        if (!widgetEl) {
+          longStart = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
+          window.clearTimeout(longTimer);
+          longTimer = window.setTimeout(() => {
+            if (!longStart || editing !== true) return;
+            longStart = null;
+            suppressClickUntil = performance.now() + 700;
+            setEditing(false);
+          }, HOLD_MS);
+        }
+        return;
+      }
+      longStart = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
+      window.clearTimeout(longTimer);
+      longTimer = window.setTimeout(() => {
+        if (!longStart || editing) return;
+        longStart = null;
+        suppressClickUntil = performance.now() + 700;
+        try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) { /* optional */ }
+        setEditing(true);
+      }, HOLD_MS);
+    };
+
+    const cancelLong = () => {
+      window.clearTimeout(longTimer);
+      longTimer = 0;
+      longStart = null;
+    };
+
+    const onPointerMove = (event) => {
+      if (longStart && longStart.pointerId === event.pointerId) {
+        if (Math.hypot(event.clientX - longStart.x, event.clientY - longStart.y) > 10) cancelLong();
+      }
+      if (!drag || drag.pointerId !== event.pointerId || !editing) return;
+      const dist = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
+      if (!drag.moved) {
+        if (dist < DRAG_SLOP) return;
+        drag.moved = true;
+        root.querySelector('.wbd-page')?.classList.add('is-reordering');
+        root.querySelector(`[data-wbd-widget="${CSS.escape(drag.id)}"]`)?.classList.add('is-dragging');
+      }
+      const under = document.elementFromPoint(event.clientX, event.clientY);
+      const over = under && under.closest ? under.closest('.wbd-widget') : null;
+      if (over && root.contains(over)) quickSwap(over.dataset.wbdWidget);
+    };
+
+    const onPointerEnd = (event) => {
+      if (longStart && longStart.pointerId === event.pointerId) cancelLong();
+      if (drag && drag.pointerId === event.pointerId) {
+        if (drag.moved) suppressClickUntil = performance.now() + 200;
+        drag = null;
+        root.querySelector('.wbd-page')?.classList.remove('is-reordering');
+        root.querySelectorAll('.wbd-widget.is-dragging').forEach((el) => el.classList.remove('is-dragging'));
+      }
+    };
+
+    const onClickCapture = (event) => {
+      if (performance.now() < suppressClickUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+
+    const onContextMenu = (event) => event.preventDefault();
+
+    const onClick = (event) => {
+      if (performance.now() < suppressClickUntil) return;
+      if (event.target.closest('[data-wbd-done]')) {
+        if (editing) setEditing(false);
+        return;
+      }
+      if (event.target.closest('[data-wbd-edit]')) {
+        if (!editing) setEditing(true);
+        return;
+      }
+      const addBtn = event.target.closest('[data-wbd-add]');
+      if (addBtn) {
+        if (editing && !addBtn.disabled) addWidget(addBtn.dataset.wbdAdd);
+        return;
+      }
+      const removeBtn = event.target.closest('[data-wbd-remove]');
+      if (removeBtn) {
+        event.stopPropagation();
+        if (editing) removeWidget(removeBtn.dataset.wbdRemove);
+        return;
+      }
+      const bgBtn = event.target.closest('[data-wbd-bg]');
+      if (bgBtn) {
+        wb.bgId = bgBtn.dataset.wbdBg || '';
+        persist();
+        render();
+        return;
+      }
+      if (editing) return;
+      const appBtn = event.target.closest('[data-wbd-app]');
+      if (appBtn) {
+        ctx.host.openApp(appBtn.dataset.wbdApp, appBtn);
+        return;
+      }
+      const openEl = event.target.closest('[data-wbd-open]');
+      if (openEl) {
+        const target = openEl.dataset.wbdOpen;
+        if (target === 'photo') ctx.host.startPictureFrame();
+        else ctx.host.openApp(target, openEl);
+      }
     };
 
     const updateClock = () => {
       const t = new Date();
-      const timeEl = root.querySelector('#wb-time');
+      const timeEl = root.querySelector('#wbd-time');
       if (!timeEl) return;
       timeEl.textContent = `${t.getHours() % 12 || 12}:${pad2(t.getMinutes())}`;
-      const ampm = root.querySelector('#wb-ampm');
+      const ampm = root.querySelector('#wbd-ampm');
       if (ampm) ampm.textContent = t.getHours() >= 12 ? 'PM' : 'AM';
+      const date = root.querySelector('#wbd-date');
+      if (date) date.textContent = t.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
     };
 
-    const onClick = (event) => {
-      if (event.target.closest('[data-wb-edit]')) { editing = !editing; render(); return; }
-      const bg = event.target.closest('[data-wb-bg]');
-      if (bg) { state.widgetBoard.bgId = bg.dataset.wbBg; ctx.host.persist(); render(); return; }
-      const toggle = event.target.closest('[data-wb-toggle]');
-      if (toggle) {
-        const key = toggle.dataset.wbToggle;
-        state.widgetBoard.visible[key] = !state.widgetBoard.visible[key];
-        ctx.host.persist();
-        render();
-        return;
-      }
-      const appBtn = event.target.closest('[data-wb-app]');
-      if (appBtn) {
-        ctx.host.openApp(appBtn.dataset.wbApp, appBtn);
-      }
-    };
-
+    root.addEventListener('pointerdown', onPointerDown);
+    root.addEventListener('contextmenu', onContextMenu);
+    root.addEventListener('click', onClick, true);
     root.addEventListener('click', onClick);
-    unsubWeather = ctx.weather.subscribe(() => { if (root.querySelector('#wb-board')) render(); });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerup', onPointerEnd);
+    window.addEventListener('pointercancel', onPointerEnd);
+
+    unsubWeather = ctx.weather.subscribe(() => {
+      if (!destroyed && root.querySelector('.wbd-page')) render();
+    });
+    if (ctx.photos && typeof ctx.photos.subscribe === 'function') {
+      unsubPhotos = ctx.photos.subscribe(() => {
+        if (!destroyed && root.querySelector('.wbd-page')) render();
+      });
+    }
     clockTimer = window.setInterval(updateClock, 1000);
     render();
+    settleTimer = window.setTimeout(markSettled, 1000);
+
     return {
-      refresh: () => { if (root.querySelector('#wb-board')) render(); },
+      refresh: () => render(),
       destroy() {
+        destroyed = true;
         window.clearInterval(clockTimer);
+        window.clearTimeout(longTimer);
+        window.clearTimeout(noteTimer);
+        window.clearTimeout(recentTimer);
+        window.clearTimeout(settleTimer);
         if (unsubWeather) unsubWeather();
+        if (unsubPhotos) unsubPhotos();
+        root.removeEventListener('pointerdown', onPointerDown);
+        root.removeEventListener('contextmenu', onContextMenu);
+        root.removeEventListener('click', onClick, true);
         root.removeEventListener('click', onClick);
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerEnd);
+        window.removeEventListener('pointercancel', onPointerEnd);
       },
     };
   },

@@ -40,7 +40,7 @@ export default {
                   <div class="app-empty">
                     <span class="app-empty__icon">${icon(filter === 'open' ? 'bell' : 'check', 24)}</span>
                     <strong>${filter === 'open' ? 'All clear' : 'Nothing finished yet'}</strong>
-                    <p>${filter === 'open' ? 'Add a reminder above. It stays on this device.' : 'Completed reminders will collect here.'}</p>
+                    <p>${filter === 'open' ? 'Reminders stay on this device.' : 'Completed reminders will collect here.'}</p>
                   </div>`}
               </div>
             </div>

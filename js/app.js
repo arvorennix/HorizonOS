@@ -28,7 +28,8 @@ import {
   weatherIcon,
   weatherSceneFor,
 } from './faces.js';
-import { APPS, getApp } from '../apps/registry.js';
+import { APPS, getApp, APP_MAP } from '../apps/registry.js';
+import { attachM3Sliders, m3Slider, paintM3Slider } from '../apps/m3-slider.js';
 
 const STORAGE_KEY = 'horizonos-v2-state';
 const CHROME_IDLE_MS = 5000;
@@ -39,32 +40,50 @@ const FRAME_SLIDE_MS = 7000;
 const FRAME_EXIT_IDLE_MS = 5000;
 const MAX_FACES = 10;
 const HOLD_TO_REORDER_MS = 460;
-
-const DEFAULT_WIDGETS = { clock: true, weather: true, apps: true, calendar: true, reminders: true };
+const DEFAULT_DOCK = ['settings', 'photos', 'clock', 'weather'];
+const DEFAULT_UI = {
+  motion: 1, glass: 0.65, scale: 1, brightness: 0.95, volume: 0.6, alarmVolume: 0.7,
+  wifi: true, wifiName: 'Horizon Home', dnd: false, fullscreen: true, nightMode: false,
+  owner: 'Player One', deviceName: 'HorizonOS Display',
+};
+const FACE_TYPE_IDS = ['home', 'photo', 'weather', 'news'];
 
 const DEFAULT_STATE = {
-  version: 3,
+  version: 4,
   theme: { preset: 'sage', lastPreset: 'sage', scheme: 'dark', dynamic: false },
+  ui: { ...DEFAULT_UI },
   rotationDuration: DEFAULT_DURATION,
-  enabledFaces: FACE_ORDER.slice(),
-  faceVariants: Object.fromEntries(FACE_ORDER.map((id) => [id, defaultVariantFor(id)])),
+  stacks: FACE_TYPE_IDS.map((type, i) => ({ id: `${type}-${i + 1}`, type, variant: defaultVariantFor(type), title: '' })),
+  activeStack: 'home-1',
+  dock: [...DEFAULT_DOCK],
   photoIndex: 0,
   night: { mode: 'auto', start: '21:00', end: '07:00' },
   units: { temp: 'F' },
   notes: [],
   reminders: [],
+  alarms: [],
+  timer: { endsAt: 0, remainingMs: 0, running: false, totalMs: 0, label: 'Timer' },
+  notifications: [],
   calendar: { seeded: false, events: [] },
-  games: { ttt: { x: 0, o: 0, draw: 0 } },
-  widgetBoard: { bgId: '', visible: { ...DEFAULT_WIDGETS } },
+  games: { ttt: { x: 0, o: 0, draw: 0 }, stats: { played: 0, wins: 0, losses: 0, draws: 0 }, scores: {}, achievements: [], playedGames: {}, recent: [] },
+  widgetBoard: { bgId: '', items: [] },
 };
 
 const FACE_META = {
-  home: { icon: 'home', bg: 'linear-gradient(135deg, #1f2f27 0%, #3f6a52 55%, #c4a56a 100%)', tag: 'Smart home hub, coming later' },
-  photo: { icon: 'photo', bg: 'linear-gradient(135deg, #1c1230 0%, #7d2f57 50%, #e8925a 100%)', tag: 'Your photos and stacked clock' },
+  home: { icon: 'home', bg: 'linear-gradient(135deg, #1d3650 0%, #2f5f8a 55%, #8fc4ef 100%)', tag: 'Clock, quick tiles and live status' },
+  photo: { icon: 'photo', bg: 'linear-gradient(135deg, #1c1230 0%, #7d2f57 50%, #e8925a 100%)', tag: 'Full-frame photos with a soft frosted backdrop' },
   weather: { icon: 'weather', bg: 'linear-gradient(160deg, #1450a8 0%, #3f8fe4 48%, #a8d4f7 100%)', tag: 'Live conditions and animated skies' },
   news: { icon: 'news', bg: 'linear-gradient(135deg, #3a1d1d 0%, #9c4638 55%, #e6ae76 100%)', tag: 'Today’s top stories' },
+  analog: { icon: 'clock', bg: 'linear-gradient(135deg, #1a1d24 0%, #404a5c 55%, #b8c4d8 100%)', tag: 'Sweeping clock hands and date' },
+  digital: { icon: 'clock', bg: 'linear-gradient(135deg, #0e1a2e 0%, #2a4a7a 55%, #7fb3f0 100%)', tag: 'Big digital time, three styles' },
+  modular: { icon: 'grid', bg: 'linear-gradient(135deg, #1c1f1a 0%, #4a5940 55%, #c2c98a 100%)', tag: 'Time, weather, date and what is next' },
+  calendar: { icon: 'calendar', bg: 'linear-gradient(135deg, #2a1517 0%, #8a3a3a 55%, #f0a08a 100%)', tag: 'Today at a glance' },
+  reminders: { icon: 'bell', bg: 'linear-gradient(135deg, #2a1e10 0%, #8a5a2a 55%, #f0c48a 100%)', tag: 'Open tasks on the wall' },
+  notes: { icon: 'edit', bg: 'linear-gradient(135deg, #2a2610 0%, #7a6c2a 55%, #e8d98a 100%)', tag: 'Your latest note, pinned' },
+  'game-center': { icon: 'trophy', bg: 'linear-gradient(135deg, #1a142e 0%, #4f3c9a 55%, #f0c65a 100%)', tag: 'Trophies and high scores' },
 };
 const FACE_TITLES = Object.fromEntries(FACE_DEFS.map((def) => [def.id, def.title]));
+const STACK_TYPE_IDS = FACE_ORDER.slice();
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
@@ -79,7 +98,8 @@ const formatClock = (seconds) => {
 let uiScale = 1;
 function updateUiScale() {
   const raw = Math.min(window.innerWidth / 844, window.innerHeight / 390);
-  uiScale = Math.min(1.8, Math.max(0.8, raw));
+  const mult = (window.__hzScaleMult ?? 1);
+  uiScale = Math.min(1.8, Math.max(0.6, raw * mult));
   document.documentElement.style.setProperty('--ui-scale', uiScale.toFixed(4));
 }
 updateUiScale();
@@ -99,6 +119,10 @@ const photoInput = document.getElementById('photo-input');
 const islandEl = document.getElementById('dynamic-island');
 const islandMusicBtn = document.getElementById('island-music');
 const islandBars = islandMusicBtn.querySelector('.island-music__bars');
+const islandLive = document.getElementById('island-live');
+const islandLiveBadge = document.getElementById('island-live-badge');
+const islandLiveTitle = document.getElementById('island-live-title');
+const islandLiveSub = document.getElementById('island-live-sub');
 const islandAsk = document.getElementById('island-ask');
 const islandLocked = document.getElementById('island-locked');
 const islandUnlockView = document.getElementById('island-unlock');
@@ -111,6 +135,7 @@ const islandUnlockLabel = document.getElementById('island-unlock-label');
 const islandUnlockBtn = document.getElementById('island-unlock-btn');
 const islandViews = {
   music: islandMusicBtn,
+  live: islandLive,
   prompt: islandAsk,
   locked: islandLocked,
   unlock: islandUnlockView,
@@ -135,6 +160,27 @@ const launchpadEl = document.getElementById('launchpad');
 const launchpadGrid = document.getElementById('launchpad-grid');
 const lpClock = document.getElementById('lp-clock');
 const lpClose = document.getElementById('lp-close');
+const lpSearch = document.getElementById('launchpad-search');
+const lpSearchClear = document.getElementById('lp-search-clear');
+const lpEmpty = document.getElementById('lp-empty');
+const lpCount = document.getElementById('lp-count');
+const lpSearchIcon = document.getElementById('lp-search-icon');
+const appDock = document.getElementById('app-dock');
+const dockDrop = document.getElementById('dock-drop');
+const stackEditorEl = document.getElementById('stack-editor');
+const seCats = document.getElementById('se-cats');
+const seStage = document.getElementById('se-stage');
+const seCustom = document.getElementById('se-custom');
+const seTitle = document.getElementById('se-title');
+const seIcon = document.getElementById('se-icon');
+const seCancel = document.getElementById('se-cancel');
+const seAdd = document.getElementById('se-add');
+const controlEl = document.getElementById('control-center');
+const ccScrim = document.getElementById('cc-scrim');
+const ccPanel = document.getElementById('cc-panel');
+const ccBody = document.getElementById('cc-body');
+const ccHandle = document.getElementById('cc-handle');
+const softKb = document.getElementById('soft-keyboard');
 
 const appStage = document.getElementById('app-stage');
 const appSurface = document.getElementById('app-surface');
@@ -221,6 +267,57 @@ function sanitizeCalendar(raw) {
   return { seeded, events };
 }
 
+function sanitizeStacks(loaded) {
+  const out = [];
+  const seen = new Set();
+  const push = (type, variant, id, title) => {
+    if (!STACK_TYPE_IDS.includes(type) || out.length >= MAX_FACES) return;
+    let sid = typeof id === 'string' && id ? id.replace(/[^a-zA-Z0-9_-]/g, '') : '';
+    const prefix = `${type}-`;
+    if (!sid) {
+      let n = 1;
+      while (seen.has(`${prefix}${n}`)) n += 1;
+      sid = `${prefix}${n}`;
+    }
+    if (seen.has(sid)) return;
+    seen.add(sid);
+    out.push({ id: sid, type, variant: normalizeVariant(type, variant), title: typeof title === 'string' ? title.slice(0, 40) : '' });
+  };
+  if (Array.isArray(loaded.stacks)) {
+    for (const s of loaded.stacks) {
+      if (s && typeof s === 'object') push(s.type, s.variant, s.id, s.title);
+    }
+  } else {
+    const legacy = Array.isArray(loaded.enabledFaces) && loaded.enabledFaces.length ? loaded.enabledFaces : FACE_TYPE_IDS;
+    legacy.forEach((type, i) => push(type, loaded.faceVariants ? loaded.faceVariants[type] : undefined, `${type}-${i + 1}`, ''));
+  }
+  if (!out.length) FACE_TYPE_IDS.forEach((type, i) => push(type, undefined, `${type}-${i + 1}`, ''));
+  return out;
+}
+
+function sanitizeUi(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const n = (v, fb, min, max) => {
+    const x = Number(v);
+    return Number.isFinite(x) ? Math.min(max, Math.max(min, x)) : fb;
+  };
+  return {
+    motion: n(r.motion, DEFAULT_UI.motion, 0.4, 2),
+    glass: n(r.glass, DEFAULT_UI.glass, 0, 1),
+    scale: n(r.scale, DEFAULT_UI.scale, 0.8, 1.4),
+    brightness: n(r.brightness, DEFAULT_UI.brightness, 0.25, 1),
+    volume: n(r.volume, DEFAULT_UI.volume, 0, 1),
+    alarmVolume: n(r.alarmVolume, DEFAULT_UI.alarmVolume, 0, 1),
+    wifi: r.wifi !== false,
+    wifiName: typeof r.wifiName === 'string' && r.wifiName ? r.wifiName.slice(0, 40) : DEFAULT_UI.wifiName,
+    dnd: !!r.dnd,
+    fullscreen: r.fullscreen !== false,
+    nightMode: !!r.nightMode,
+    owner: typeof r.owner === 'string' && r.owner.trim() ? r.owner.trim().slice(0, 30) : DEFAULT_UI.owner,
+    deviceName: typeof r.deviceName === 'string' && r.deviceName.trim() ? r.deviceName.trim().slice(0, 30) : DEFAULT_UI.deviceName,
+  };
+}
+
 function loadState() {
   const base = JSON.parse(JSON.stringify(DEFAULT_STATE));
   let raw = null;
@@ -238,16 +335,9 @@ function loadState() {
     theme.dynamic = !!theme.dynamic;
     delete theme.nightDim;
 
-    let enabled = Array.isArray(loaded.enabledFaces)
-      ? [...new Set(loaded.enabledFaces.filter((id) => FACE_ORDER.includes(id)))]
-      : FACE_ORDER.slice();
-    if (!enabled.length) enabled = FACE_ORDER.slice();
-    enabled = enabled.slice(0, MAX_FACES);
-
-    const variants = {};
-    for (const id of FACE_ORDER) {
-      variants[id] = normalizeVariant(id, loaded.faceVariants ? loaded.faceVariants[id] : undefined);
-    }
+    const stacks = sanitizeStacks(loaded);
+    const stackIds = stacks.map((s) => s.id);
+    let activeStack = typeof loaded.activeStack === 'string' && stackIds.includes(loaded.activeStack) ? loaded.activeStack : stackIds[0];
 
     const nightRaw = loaded.night && typeof loaded.night === 'object' ? loaded.night : {};
     const validTime = (v, fb) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || '')) ? String(v) : fb);
@@ -259,31 +349,62 @@ function loadState() {
 
     const photoIdx = Number(loaded.photoIndex);
     const ttt = loaded.games?.ttt || {};
+    const g = loaded.games && typeof loaded.games === 'object' ? loaded.games : {};
+    const gs = g.stats && typeof g.stats === 'object' ? g.stats : {};
     const wb = loaded.widgetBoard && typeof loaded.widgetBoard === 'object' ? loaded.widgetBoard : {};
+    const dock = Array.isArray(loaded.dock)
+      ? [...new Set(loaded.dock.filter((id) => typeof id === 'string' && APP_MAP[id] && id !== 'launchpad'))].slice(0, 6)
+      : [...DEFAULT_DOCK];
+    const alarms = Array.isArray(loaded.alarms)
+      ? loaded.alarms.filter((a) => a && typeof a === 'object' && /^([01]\d|2[0-3]):[0-5]\d$/.test(String(a.time || ''))).slice(0, 20).map((a, i) => ({
+          id: String(a.id || `alarm-restored-${i}`), time: String(a.time), label: String(a.label || 'Alarm').slice(0, 40),
+          days: Array.isArray(a.days) ? a.days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) : [], enabled: a.enabled !== false,
+        }))
+      : [];
+    const tm = loaded.timer && typeof loaded.timer === 'object' ? loaded.timer : {};
+    const timer = {
+      endsAt: Number(tm.endsAt) || 0, remainingMs: Math.max(0, Number(tm.remainingMs) || 0),
+      running: !!tm.running, totalMs: Math.max(0, Number(tm.totalMs) || 0), label: String(tm.label || 'Timer').slice(0, 30),
+    };
+    if (timer.running && timer.endsAt && timer.endsAt <= Date.now()) { timer.running = false; timer.endsAt = 0; timer.remainingMs = 0; }
+    const notifications = Array.isArray(loaded.notifications)
+      ? loaded.notifications.filter((n) => n && typeof n === 'object').slice(0, 30).map((n, i) => ({
+          id: String(n.id || `notif-${i}`), app: String(n.app || 'system'), title: String(n.title || 'Notification').slice(0, 80),
+          body: String(n.body || '').slice(0, 200), ts: Number(n.ts) || Date.now(),
+        }))
+      : [];
+    const wbItems = Array.isArray(wb.items)
+      ? wb.items.filter((it) => it && typeof it === 'object' && ['clock', 'weather', 'apps', 'calendar', 'reminders', 'notes', 'photo'].includes(it.type)).slice(0, 8)
+        .map((it, i) => ({ id: String(it.id || `w-${i}-${Date.now().toString(36)}`), type: it.type }))
+      : [];
 
     return {
-      version: 3,
+      version: 4,
       theme,
+      ui: sanitizeUi(loaded.ui),
       rotationDuration: clampDuration(loaded.rotationDuration ?? DEFAULT_DURATION),
-      enabledFaces: enabled,
-      faceVariants: variants,
+      stacks,
+      activeStack,
+      dock,
       photoIndex: Number.isFinite(photoIdx) && photoIdx >= 0 ? Math.round(photoIdx) : 0,
       night,
       units: { temp: loaded.units?.temp === 'C' ? 'C' : 'F' },
       notes: sanitizeNotes(loaded.notes),
       reminders: sanitizeReminders(loaded.reminders),
+      alarms,
+      timer,
+      notifications,
       calendar: sanitizeCalendar(loaded.calendar),
       games: {
-        ttt: {
-          x: Math.max(0, Math.round(Number(ttt.x) || 0)),
-          o: Math.max(0, Math.round(Number(ttt.o) || 0)),
-          draw: Math.max(0, Math.round(Number(ttt.draw) || 0)),
-        },
+        ...g,
+        ttt: { x: Math.max(0, Math.round(Number(ttt.x) || 0)), o: Math.max(0, Math.round(Number(ttt.o) || 0)), draw: Math.max(0, Math.round(Number(ttt.draw) || 0)) },
+        stats: { played: Math.max(0, Number(gs.played) || 0), wins: Math.max(0, Number(gs.wins) || 0), losses: Math.max(0, Number(gs.losses) || 0), draws: Math.max(0, Number(gs.draws) || 0) },
+        scores: g.scores && typeof g.scores === 'object' ? g.scores : {},
+        achievements: Array.isArray(g.achievements) ? g.achievements.filter((a) => typeof a === 'string') : [],
+        playedGames: g.playedGames && typeof g.playedGames === 'object' ? g.playedGames : {},
+        recent: Array.isArray(g.recent) ? g.recent.slice(0, 8) : [],
       },
-      widgetBoard: {
-        bgId: typeof wb.bgId === 'string' ? wb.bgId : '',
-        visible: { ...DEFAULT_WIDGETS, ...(wb.visible && typeof wb.visible === 'object' ? wb.visible : {}) },
-      },
+      widgetBoard: { bgId: typeof wb.bgId === 'string' ? wb.bgId : '', items: wbItems },
     };
   } catch (err) {
     console.warn('[state] Ignoring unreadable saved state.', err);
@@ -300,6 +421,49 @@ function persist() {
     console.warn('[state] Could not persist state.', err);
   }
 }
+
+/* ==========================================================================
+   UI preferences: glass strength, motion speed, scale, brightness, fullscreen
+   ========================================================================== */
+const rootEl = document.documentElement;
+let glassLevel = state.ui.glass;
+
+function applyUiPrefs() {
+  const ui = state.ui;
+  window.__hzScaleMult = ui.scale;
+  updateUiScale();
+  rootEl.style.setProperty('--glass-strength', String(ui.glass));
+  rootEl.style.setProperty('--motion', String(ui.motion));
+  rootEl.style.setProperty('--ui-brightness', String(ui.brightness));
+  rootEl.style.setProperty('--ui-dim', String(Math.max(0, (1 - ui.brightness) * 0.72)));
+  app.dataset.dnd = ui.dnd ? 'true' : 'false';
+  if (sound) sound.volume = Math.max(0.05, ui.volume);
+}
+
+function setUiPref(key, value) {
+  const ui = state.ui;
+  if (key === 'owner' || key === 'deviceName' || key === 'wifiName') {
+    ui[key] = String(value || '').trim().slice(0, 40) || DEFAULT_UI[key];
+  } else if (key === 'wifi' || key === 'dnd' || key === 'fullscreen' || key === 'nightMode') {
+    ui[key] = !!value;
+  } else if (['motion', 'glass', 'scale', 'brightness', 'volume', 'alarmVolume'].includes(key)) {
+    const v = Number(value);
+    if (Number.isFinite(v)) ui[key] = Math.min(2, Math.max(0, v));
+    if (key === 'brightness') ui.brightness = Math.min(1, Math.max(0.25, ui.brightness));
+    if (key === 'scale') ui.scale = Math.min(1.4, Math.max(0.8, ui.scale));
+    if (key === 'motion') ui.motion = Math.min(1.6, Math.max(0.4, ui.motion));
+  }
+  persist();
+  applyUiPrefs();
+  if (key === 'fullscreen') {
+    if (ui.fullscreen) requestAppFullscreen();
+    else exitAppFullscreen();
+  }
+  if (key === 'nightMode') refreshTheme();
+  if (key === 'scale' || key === 'glass' || key === 'motion') renderIsland();
+}
+
+function reopenLayoutHints() { try { renderIsland(); } catch (_) { /* ignore */ } }
 
 /* ==========================================================================
    Services
@@ -324,7 +488,7 @@ const photos = new PhotoStore({
       state.photoIndex = snap.currentIndex;
       persist();
     }
-    if (rotation && rotation.currentId === 'photo' && meta.reason !== 'init') {
+    if (rotation && stackType(rotation.currentId) === 'photo' && meta.reason !== 'init') {
       refreshTheme();
       restartPhotoTicker();
     }
@@ -360,6 +524,11 @@ const host = {
   startPictureFrame: () => startPictureFrameFromHost(),
   clearLocalData: () => clearLocalData(),
   prepareReturn: () => prepareReturn(),
+  setUiPref: (key, value) => setUiPref(key, value),
+  refreshData: () => refreshAllData(),
+  clearCaches: () => clearAppCaches(),
+  notify: (appId, title, body) => pushNotification(appId, title, body),
+  openClock: (tab = 'alarms') => openApp('clock', null, { tab }),
 };
 
 /* ==========================================================================
@@ -381,12 +550,14 @@ const ctx = {
 
 const controllers = new Map();
 for (const def of FACE_DEFS) {
-  const controller = mountFace(def.id, { ...ctx, variant: normalizeVariant(def.id, state.faceVariants[def.id]) });
+  const firstStack = state.stacks.find((s) => s.type === def.id);
+  const controller = mountFace(def.id, { ...ctx, variant: normalizeVariant(def.id, firstStack?.variant ?? defaultVariantFor(def.id)) });
   controller.el.setAttribute('aria-hidden', 'true');
   viewport.appendChild(controller.el);
   controllers.set(def.id, controller);
 }
 
+let appOptionsData = {};
 const appCtx = {
   state,
   theme,
@@ -395,6 +566,7 @@ const appCtx = {
   sound,
   news,
   host,
+  get appOptions() { return appOptionsData; },
   get rotation() { return rotation; },
   get night() { return night; },
   get sensors() { return sensors; },
@@ -404,49 +576,43 @@ const appCtx = {
    Overlay / face helpers
    ========================================================================== */
 function overlayOpen() {
-  return isManagerOpen() || isLaunchpadOpen() || activeApp !== null || musicOpen() || frameOpen();
+  return isManagerOpen() || isLaunchpadOpen() || activeApp !== null || musicOpen() || frameOpen() || isEditorOpen() || isControlOpen();
 }
+function isEditorOpen() { return app.dataset.editor === 'open'; }
+function isControlOpen() { return app.dataset.control === 'open'; }
 function isManagerOpen() { return app.dataset.manager === 'open'; }
 function isLaunchpadOpen() { return app.dataset.launchpad === 'open'; }
 function musicOpen() { return app.dataset.music === 'open'; }
 function frameOpen() { return app.dataset.frame === 'open'; }
 
 function enabledIds() {
-  const seen = new Set();
-  const out = [];
-  for (const id of state.enabledFaces) {
-    if (FACE_ORDER.includes(id) && !seen.has(id)) { seen.add(id); out.push(id); }
-  }
-  return out.slice(0, MAX_FACES);
+  return state.stacks.map((s) => s.id);
 }
-function enabledDefs() {
-  return enabledIds().map((id) => FACE_DEFS.find((def) => def.id === id)).filter(Boolean);
+function stackById(id) {
+  return state.stacks.find((s) => s.id === id) || null;
+}
+function stackType(id = currentFace) {
+  return stackById(id)?.type || (FACE_ORDER.includes(id) ? id : 'home');
+}
+function stackTitle(stack) {
+  if (!stack) return 'Stack';
+  return stack.title || FACE_TITLES[stack.type] || 'Stack';
+}
+function currentStack() {
+  return stackById(currentFace) || state.stacks[0] || null;
 }
 function rotationFaceDefs() {
-  return enabledDefs().map(({ id, label, title }) => ({ id, label, title }));
+  return state.stacks.map((s) => ({ id: s.id, label: stackTitle(s), title: stackTitle(s) }));
 }
-
-function setEnabledFaces(next, { allowEmpty = false } = {}) {
-  const seen = new Set();
-  const ordered = [];
-  for (const id of next || []) {
-    if (FACE_ORDER.includes(id) && !seen.has(id)) { seen.add(id); ordered.push(id); }
-  }
-  if (!ordered.length && !allowEmpty) return false;
-  state.enabledFaces = ordered.slice(0, MAX_FACES);
-  persist();
-  const activeId = rotation.currentId;
-  const keep = state.enabledFaces.includes(activeId) ? activeId : state.enabledFaces[0];
-  rotation.setFaces(rotationFaceDefs(), { currentId: keep });
-  if (rotation.currentId !== currentFace) {
-    applyFace(rotation.currentId, { source: 'manager' });
-  }
-  restartPhotoTicker();
-  return true;
+function nextStackId(type) {
+  let n = 1;
+  while (stackById(`${type}-${n}`)) n += 1;
+  return `${type}-${n}`;
 }
 
 function effectiveThemeName() {
   if (night && night.active) return 'Night mode';
+  if (state.ui.nightMode) return 'Night mode';
   if (state.theme.preset === 'oled') return 'OLED Night Dim';
   if (theme.current && theme.current.mode === 'photo') return 'Photo-extracted palette';
   return THEME_PRESETS[state.theme.preset]?.name || 'Sage & Moss';
@@ -454,7 +620,7 @@ function effectiveThemeName() {
 
 function refreshTheme() {
   const t = state.theme;
-  const nightOn = !!(night && night.active);
+  const nightOn = !!(night && night.active) || !!state.ui.nightMode;
   const oledPreset = t.preset === 'oled';
   app.dataset.nightDim = nightOn || oledPreset ? 'true' : 'false';
   if (nightOn || oledPreset) {
@@ -463,12 +629,12 @@ function refreshTheme() {
     return;
   }
   const scheme = t.scheme === 'light' ? 'light' : 'dark';
-  const activeId = rotation ? rotation.currentId : 'home';
+  const activeType = rotation ? stackType(rotation.currentId) : 'home';
   const snap = photos.snapshot();
-  const usePhoto = (t.dynamic || activeId === 'photo') && snap && snap.current;
+  const usePhoto = (t.dynamic || activeType === 'photo') && snap && snap.current;
   if (usePhoto) {
     theme.applyFromImage(snap.current.src, { preset: t.preset, scheme }).then((seeds) => {
-      app.dataset.photoTheme = seeds && !(night && night.active) ? 'true' : 'false';
+      app.dataset.photoTheme = seeds && !(night && night.active) && !state.ui.nightMode ? 'true' : 'false';
     });
   } else {
     app.dataset.photoTheme = 'false';
@@ -477,13 +643,20 @@ function refreshTheme() {
 }
 
 function setFaceVariant(faceId, variantId) {
-  if (!FACE_ORDER.includes(faceId)) return;
-  const v = normalizeVariant(faceId, variantId);
-  if (!state.faceVariants) state.faceVariants = {};
-  state.faceVariants[faceId] = v;
+  // A stack id changes one stack; a type id changes every copy of that type.
+  const byId = stackById(faceId);
+  let targets = byId ? [byId] : state.stacks.filter((s) => s.type === faceId);
+  if (!targets.length) {
+    const cur = currentStack();
+    if (cur) targets = [cur];
+  }
+  if (!targets.length) return;
+  const type = targets[0].type;
+  const v = normalizeVariant(type, variantId);
+  targets.forEach((t) => { t.variant = v; });
   persist();
-  controllers.get(faceId)?.setVariant?.(v);
-  if (activeApp === 'widget-board' || activeApp === 'weather') appController?.refresh?.();
+  if (currentStack()?.type === type) controllers.get(type)?.setVariant?.(v);
+  if (activeApp === 'customizer' || activeApp === 'settings') appController?.refresh?.();
 }
 
 /* ==========================================================================
@@ -509,10 +682,10 @@ function stopPhotoTicker() {
 
 function restartPhotoTicker() {
   stopPhotoTicker();
-  if (!rotation || rotation.currentId !== 'photo' || frameOpen()) return;
+  if (!rotation || stackType(rotation.currentId) !== 'photo' || frameOpen()) return;
   const { intervalMs } = photoTiming();
   photoTimer = window.setInterval(() => {
-    if (!rotation || rotation.currentId !== 'photo' || frameOpen()) return;
+    if (!rotation || stackType(rotation.currentId) !== 'photo' || frameOpen()) return;
     const snap = photos.snapshot();
     const count = snap.items.length;
     if (count <= 1) return;
@@ -524,7 +697,7 @@ function restartPhotoTicker() {
 }
 
 function effectiveDurationMs(faceId) {
-  if (faceId === 'photo') return photoTiming().slotMs;
+  if (stackType(faceId) === 'photo') return photoTiming().slotMs;
   return state.rotationDuration * 1000;
 }
 
@@ -532,23 +705,30 @@ function effectiveDurationMs(faceId) {
    Face activation
    ========================================================================== */
 function applyFace(id, { source = 'init' } = {}) {
-  if (!controllers.has(id)) return;
-  if (id === currentFace) {
+  const stack = stackById(id) || state.stacks[0];
+  if (!stack) return;
+  const type = stack.type;
+  if (!controllers.has(type)) return;
+  if (currentFace === stack.id) {
+    controllers.get(type).setVariant?.(stack.variant);
     refreshTheme();
     return;
   }
-  controllers.forEach((controller, faceId) => {
-    const isActive = faceId === id;
+  const prevType = stackType(currentFace);
+  controllers.forEach((controller, typeId) => {
+    const isActive = typeId === type;
     controller.el.classList.toggle('is-active', isActive);
     controller.el.setAttribute('aria-hidden', isActive ? 'false' : 'true');
-    if (faceId === currentFace) controller.setActive(false);
-    if (isActive) controller.setActive(true);
+    if (typeId === prevType) controller.setActive(false);
+    if (isActive) { controller.setVariant?.(stack.variant); controller.setActive(true); }
   });
-  currentFace = id;
-  app.dataset.face = id;
-  document.title = `${FACE_TITLES[id] || 'Smart Display'} · HorizonOS`;
+  currentFace = stack.id;
+  state.activeStack = stack.id;
+  persist();
+  app.dataset.face = type;
+  document.title = `${stackTitle(stack)} · HorizonOS`;
 
-  if (id === 'photo' && !['init', 'upload'].includes(source)) {
+  if (type === 'photo' && !['init', 'upload'].includes(source)) {
     const snap = photos.snapshot();
     if (snap.items.length > 1 && snap.currentIndex >= snap.items.length - 1) {
       photos.setCurrent(0, { reason: 'face' });
@@ -585,15 +765,24 @@ function setIslandBox(w, h) {
   islandEl.style.height = `${Math.max(1, Math.round(h))}px`;
 }
 
+function syncDock(showPinned = false) {
+  const nightHidden = night && night.active && !night.awake;
+  const pinned = isLaunchpadOpen() || (showPinned && !overlayOpen() && !nightHidden && !(rotation && rotation.locked));
+  appDock.classList.toggle('is-visible', !!pinned);
+}
+
 function revealChrome(ms = CHROME_IDLE_MS) {
   if (night && night.active && !night.awake) return;
   window.clearTimeout(chromeTimer);
   if (rotation && rotation.locked) {
     dockEl.classList.remove('is-visible');
+    appDock.classList.remove('is-visible');
     chromeTimer = window.setTimeout(() => hideChrome(), ms);
     return;
   }
   dockEl.classList.add('is-visible');
+  // The pinned-app dock stays out of full-screen overlays (it would cover the Stack Switcher controls).
+  if (isLaunchpadOpen() || !overlayOpen()) appDock.classList.add('is-visible');
   chromeTimer = window.setTimeout(() => hideChrome(), ms);
 }
 
@@ -601,6 +790,7 @@ function hideChrome() {
   window.clearTimeout(chromeTimer);
   chromeTimer = 0;
   dockEl.classList.remove('is-visible');
+  if (!isLaunchpadOpen()) appDock.classList.remove('is-visible');
   if (rotation && rotation.locked) {
     if (islandLogical === 'prompt' || islandLogical === 'unlock') {
       islandLogical = 'lockonly';
@@ -618,33 +808,117 @@ function islandMusicVisible() {
   return st.playing || st.position > 0.4;
 }
 
-function activeIslandView() {
-  if (overlayOpen()) return 'hidden';
-  if (night && night.active && !night.awake) return 'hidden';
-  if (islandLogical !== 'hidden') return islandLogical;
-  if (islandMusicVisible()) return 'music';
-  return 'hidden';
+function nextAlarmInfo() {
+  const now = new Date();
+  let best = null;
+  for (const a of state.alarms || []) {
+    if (!a.enabled) continue;
+    const [h, m] = a.time.split(':').map(Number);
+    for (let add = 0; add <= 7; add++) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + add, h, m, 0, 0);
+      if (d.getTime() <= now.getTime() + 1000) continue;
+      if (Array.isArray(a.days) && a.days.length && !a.days.includes(d.getDay())) continue;
+      if (!best || d.getTime() < best.when) best = { alarm: a, when: d };
+      break;
+    }
+  }
+  return best;
+}
+
+function todayIso(d = new Date()) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+/** Next live activity for the island and Control Center: timer, alarm, event, reminder. */
+function getLiveActivity() {
+  const now = Date.now();
+  const timer = state.timer;
+  if (timer && timer.running) {
+    const left = Math.max(0, Math.ceil((timer.endsAt - now) / 1000));
+    return { kind: 'timer', icon: 'timer', title: timer.label || 'Timer', sub: formatClock(left) };
+  }
+  const alarm = nextAlarmInfo();
+  if (alarm && alarm.when.getTime() - now < 18 * 3600 * 1000) {
+    const h = alarm.when.getHours() % 12 || 12;
+    return { kind: 'alarm', icon: 'alarm', title: alarm.alarm.label || 'Alarm', sub: `${h}:${pad2(alarm.when.getMinutes())} ${alarm.when.getHours() >= 12 ? 'PM' : 'AM'}` };
+  }
+  const d = new Date();
+  const iso = todayIso(d);
+  const nowMin = d.getHours() * 60 + d.getMinutes();
+  const events = (state.calendar?.events || []).filter((e) => e.date === iso && e.time).sort((a, b) => a.time.localeCompare(b.time));
+  const nextEv = events.find((e) => { const [h, m] = e.time.split(':').map(Number); return h * 60 + m >= nowMin; });
+  if (nextEv) {
+    const [h, m] = nextEv.time.split(':').map(Number);
+    const diff = h * 60 + m - nowMin;
+    return { kind: 'event', icon: 'calendar', title: nextEv.title, sub: diff <= 90 ? `in ${diff < 1 ? '1 min' : diff + ' min'}` : `${h % 12 || 12}:${pad2(m)} ${h >= 12 ? 'PM' : 'AM'}` };
+  }
+  const rem = (state.reminders || []).find((r) => !r.done);
+  if (rem) return { kind: 'reminder', icon: 'bell', title: rem.text, sub: 'Reminder' };
+  return null;
+}
+
+function activeIslandViews() {
+  if (overlayOpen()) return [];
+  if (night && night.active && !night.awake) return [];
+  const musicOn = islandMusicVisible();
+  const logical = islandLogical !== 'hidden' ? islandLogical : null;
+  const live = getLiveActivity();
+  const parts = [];
+  if (musicOn && logical) parts.push('music', logical);
+  else if (musicOn && live) parts.push('music', 'live');
+  else if (musicOn) parts.push('music');
+  else if (logical) parts.push(logical);
+  else if (live) parts.push('live');
+  return parts;
+}
+
+function measureIslandCombo(parts) {
+  if (!parts.length) return { ...measureIslandView('hidden'), gap: 0 };
+  const gap = Math.round(18 * uiScale);
+  let w = 0;
+  let h = 0;
+  parts.forEach((p, i) => {
+    const m = measureIslandView(p);
+    w += m.w + (i ? gap : 0);
+    h = Math.max(h, m.h);
+  });
+  return { w, h, gap };
 }
 
 function renderIsland() {
-  const view = activeIslandView();
+  const parts = activeIslandViews();
+  const view = parts.length ? parts.join('+') : 'hidden';
   const wasVisible = islandEl.classList.contains('is-visible');
-  const visible = view !== 'hidden';
+  const visible = parts.length > 0;
   const prevView = islandEl.dataset.mode;
   islandEl.dataset.mode = view;
   islandEl.setAttribute('aria-hidden', visible ? 'false' : 'true');
 
+  const live = parts.includes('live') ? getLiveActivity() : null;
+  if (live) {
+    islandLiveTitle.textContent = live.title;
+    islandLiveSub.textContent = live.sub;
+    const key = `${live.kind}:${live.icon}`;
+    if (islandLiveBadge.dataset.kind !== key) {
+      islandLiveBadge.dataset.kind = key;
+      islandLiveBadge.innerHTML = icon(live.icon, 15, 2);
+    }
+  }
+
   Object.entries(islandViews).forEach(([name, el]) => {
-    const on = name === view;
+    const on = parts.includes(name);
     el.classList.toggle('is-current', on);
     el.setAttribute('aria-hidden', on ? 'false' : 'true');
-    const interactive = name === 'music' || name === 'locked' || name === 'lockonly' || name === 'unlock';
+    const interactive = name === 'music' || name === 'live' || name === 'locked' || name === 'lockonly' || name === 'unlock';
     el.tabIndex = on && interactive ? 0 : -1;
+    el.style.left = '';
+    el.classList.remove('is-divided');
   });
 
-  islandUnlockBtn.classList.toggle('is-visible', view === 'unlock');
-  const musicOn = view === 'music';
-  islandEl.classList.toggle('is-music-playing', !!(musicOn && sound.getState().playing));
+  islandUnlockBtn.classList.toggle('is-visible', parts.includes('unlock'));
+  const musicOn = parts.includes('music');
+  islandEl.classList.toggle('is-music-playing', !!(musicOn && sound.getState().playing && !sound.getState().muted));
+  islandEl.classList.toggle('is-composite', parts.length > 1);
   const st = sound.getState();
   if (st.track && Array.isArray(st.track.bars)) {
     const bars = islandBars.querySelectorAll('i');
@@ -652,12 +926,14 @@ function renderIsland() {
   }
   islandMusicBtn.setAttribute('aria-label', `Now playing: ${st.track.title}. Open player`);
 
-  const title = currentFace ? (FACE_TITLES[currentFace] || 'This face') : 'This face';
+  const stack = currentStack();
+  const type = stackType(currentFace);
+  const title = stack ? stackTitle(stack) : 'Stack';
   if (islandFaceName.textContent !== title) islandFaceName.textContent = title;
   if (islandLockedLabel.textContent !== title) islandLockedLabel.textContent = title;
   if (islandUnlockLabel.textContent !== title) islandUnlockLabel.textContent = title;
-  const meta = FACE_META[currentFace] || FACE_META.home;
-  const glyphKey = `${currentFace}`;
+  const meta = FACE_META[type] || FACE_META.home;
+  const glyphKey = `${type}`;
   if (islandFaceGlyph.dataset.face !== glyphKey) {
     islandFaceGlyph.dataset.face = glyphKey;
     islandFaceGlyph.innerHTML = icon(meta.icon, 15, 2);
@@ -665,7 +941,17 @@ function renderIsland() {
 
   window.cancelAnimationFrame(islandFrame);
   if (visible) {
-    const target = measureIslandView(view);
+    const combo = measureIslandCombo(parts);
+    islandEl.style.setProperty('--island-gap', `${combo.gap}px`);
+    let x = 0;
+    parts.forEach((p, i) => {
+      if (i > 0) {
+        islandViews[p].classList.add('is-divided');
+        x += combo.gap;
+      }
+      islandViews[p].style.left = `${Math.round(x)}px`;
+      x += measureIslandView(p).w;
+    });
     if (!wasVisible) {
       const circle = measureIslandView('hidden');
       setIslandBox(circle.w, circle.h);
@@ -673,20 +959,18 @@ function renderIsland() {
       islandFrame = window.requestAnimationFrame(() => {
         islandEl.classList.add('is-visible');
         islandFrame = window.requestAnimationFrame(() => {
-          if (activeIslandView() !== view) return;
-          const next = measureIslandView(view);
+          if (activeIslandViews().join('+') !== view) return;
+          const next = measureIslandCombo(parts);
           setIslandBox(next.w, next.h);
         });
       });
     } else {
       islandShownView = view;
-      setIslandBox(target.w, target.h);
+      setIslandBox(combo.w, combo.h);
     }
   } else {
     const circle = measureIslandView('hidden');
     islandShownView = 'hidden';
-    // A pill collapses to a circle first, then shrinks and fades. A circle
-    // (lock-only) or an already hidden island shrinks and fades right away.
     const fromPill = !!prevView && prevView !== 'hidden' && prevView !== 'lockonly';
     islandEl.classList.toggle('is-hiding-from-pill', fromPill);
     islandEl.classList.remove('is-visible');
@@ -738,6 +1022,7 @@ function lockCurrentFace() {
   window.clearTimeout(chromeTimer);
   chromeTimer = 0;
   dockEl.classList.remove('is-visible');
+  appDock.classList.remove('is-visible');
   showIslandLocked();
   restartPhotoTicker();
 }
@@ -762,7 +1047,7 @@ function unlockFace() {
 rotation = new RotationEngine({
   faces: rotationFaceDefs(),
   duration: state.rotationDuration,
-  initialFace: enabledIds()[0] || 'home',
+  initialFace: state.activeStack || enabledIds()[0] || state.stacks[0]?.id || 'home',
   dockEl,
   getDurationMs: (id) => effectiveDurationMs(id),
   onChange: (id, meta) => applyFace(id, meta),
@@ -805,6 +1090,7 @@ function resumeAfterOverlay() {
 }
 
 function handleUserActivity(source) {
+  if (state.ui.fullscreen) requestAppFullscreen();
   if (night && night.active) night.wake(source === 'key' ? 'key' : 'touch');
   if (!cameraAutoTried && night && night.cameraState === 'idle' && state.night.mode === 'auto' && source === 'pointer' && !night.wasCameraDenied()) {
     cameraAutoTried = true;
@@ -855,6 +1141,15 @@ islandMusicBtn.addEventListener('click', (event) => {
 });
 islandMusicBtn.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openMusic(); }
+});
+islandLive.addEventListener('click', (event) => {
+  event.stopPropagation();
+  const live = getLiveActivity();
+  if (!live) return;
+  if (live.kind === 'timer') openApp('clock', null, { tab: 'timer' });
+  else if (live.kind === 'alarm') openApp('clock', null, { tab: 'alarms' });
+  else if (live.kind === 'event') openApp('calendar', null);
+  else openApp('reminders', null);
 });
 
 /* ==========================================================================
@@ -914,6 +1209,7 @@ function openMusic() {
   window.clearTimeout(chromeTimer);
   chromeTimer = 0;
   dockEl.classList.remove('is-visible');
+  appDock.classList.remove('is-visible');
   window.clearTimeout(islandTimer);
   renderIsland();
   window.requestAnimationFrame(() => { try { musicEl.focus({ preventScroll: true }); } catch (_) { /* ignore */ } });
@@ -993,6 +1289,7 @@ function buildMusicStatic() {
 sound.subscribe((st) => {
   renderIsland();
   if (musicOpen()) renderMusic(st);
+  if (isControlOpen()) renderControlCenter();
   if (activeApp === 'music') appController?.refresh?.();
 });
 sound.onTick = (st) => { if (musicOpen()) renderMusicProgress(st); };
@@ -1011,24 +1308,76 @@ const manager = {
 };
 let nudgeTimer = 0;
 
-function previewHTML(id, variant) {
-  const meta = FACE_META[id] || FACE_META.home;
-  if (id === 'home') {
-    if (variant === 'minimal') {
-      return `<div class="fmp fmp--home fmp--home-min"><span class="fmp-home__badge">${icon('home', 22, 1.7)}</span><span class="fmp-home__mini">Not available yet</span></div>`;
-    }
+function previewHTML(type, variant) {
+  const meta = FACE_META[type] || FACE_META.home;
+  const now = new Date();
+  const h12 = now.getHours() % 12 || 12;
+  const mm = pad2(now.getMinutes());
+  const ampm = now.getHours() >= 12 ? 'PM' : 'AM';
+  const dateShort = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  if (type === 'analog') {
+    const sec = now.getSeconds() * 6;
+    const min = now.getMinutes() * 6 + now.getSeconds() * 0.1;
+    const hr = (now.getHours() % 12) * 30 + now.getMinutes() * 0.5;
     return `
-      <div class="fmp fmp--home">
-        <span class="fmp-home__glow"></span>
-        <span class="fmp-home__badge">${icon('home', 26, 1.6)}</span>
-        <strong>Home is not available to HorizonOS yet</strong>
-        <small>Smart home controls will live here later</small>
+      <div class="fmp fmp--analog" data-variant="${escapeHTML(variant || 'classic')}">
+        <div class="fmp-analog__dial">
+          <svg viewBox="0 0 100 100" aria-hidden="true">
+            <circle cx="50" cy="50" r="47" class="sf-dial"/>
+            ${[0, 15, 30, 45].map((a) => `<line x1="50" y1="7" x2="50" y2="14" class="sf-tick is-major" transform="rotate(${a} 50 50)"/>`).join('')}
+            <line class="sf-hand sf-hour" x1="50" y1="54" x2="50" y2="27" style="transform:rotate(${hr}deg)"/>
+            <line class="sf-hand sf-min" x1="50" y1="56" x2="50" y2="17" style="transform:rotate(${min}deg)"/>
+            <line class="sf-hand sf-sec" x1="50" y1="58" x2="50" y2="13" style="transform:rotate(${sec}deg)"/>
+            <circle cx="50" cy="50" r="2.8" class="sf-pin"/>
+          </svg>
+        </div>
+        <div class="fmp-analog__text"><strong>${h12}:${mm}</strong><small>${ampm}</small><span>${dateShort}</span></div>
       </div>`;
   }
-  if (id === 'photo') {
+  if (type === 'digital') {
+    return `<div class="fmp fmp--digital" data-variant="${escapeHTML(variant || 'modern')}"><span class="sf-kicker">Local time</span><div class="fmp-digital__time"><strong>${h12}:${mm}</strong><small>${ampm}</small></div><span class="fmp-digital__date">${dateShort}</span></div>`;
+  }
+  if (type === 'modular' || type === 'calendar' || type === 'reminders' || type === 'notes' || type === 'game-center') {
+    const cur = weather.data?.current;
+    const cond = cur ? weatherCondition(cur.code, cur.isDay) : null;
+    const temp = cur ? `${convertTemp(cur.temp, state.units?.temp === 'C' ? 'C' : 'F')}°` : '--°';
+    if (type === 'modular') {
+      return `
+        <div class="fmp fmp--modular" data-variant="${escapeHTML(variant || 'widgets')}">
+          <span class="fmp-mod fmp-mod--time"><strong>${h12}:${mm}</strong><small>${ampm}</small></span>
+          <span class="fmp-mod"><small>${dateShort.split(',')[0]}</small><strong>${now.getDate()}</strong></span>
+          <span class="fmp-mod"><small>${cond ? escapeHTML(cond.label) : 'Weather'}</small><strong>${temp}</strong></span>
+          <span class="fmp-mod"><small>Reminders</small><strong>${(state.reminders || []).filter((r) => !r.done).length}</strong></span>
+        </div>`;
+    }
+    if (type === 'calendar') {
+      const ev = (state.calendar?.events || []).filter((e) => e.date === todayIso(now)).slice(0, 2);
+      return `<div class="fmp fmp--calendar" data-variant="${escapeHTML(variant || 'day')}"><div class="fmp-cal__date"><small>${now.toLocaleDateString([], { weekday: 'long' })}</small><strong>${now.getDate()}</strong><span>${now.toLocaleDateString([], { month: 'long' })}</span></div><div class="fmp-list">${ev.length ? ev.map((e) => `<span><i>${escapeHTML(e.time || 'All day')}</i><b>${escapeHTML(e.title)}</b></span>`).join('') : '<span><b>No events today</b></span>'}</div></div>`;
+    }
+    if (type === 'reminders') {
+      const rem = (state.reminders || []).filter((r) => !r.done).slice(0, 3);
+      return `<div class="fmp fmp--reminders" data-variant="${escapeHTML(variant || 'list')}"><span class="sf-kicker">Reminders</span>${rem.length ? rem.map((r) => `<span class="fmp-rem__row"><i></i><b>${escapeHTML(r.text)}</b></span>`).join('') : '<span class="fmp-rem__row"><i></i><b>All clear</b></span>'}</div>`;
+    }
+    if (type === 'notes') {
+      const note = (state.notes || [])[0];
+      return `<div class="fmp fmp--notes" data-variant="${escapeHTML(variant || 'card')}"><span class="sf-kicker">Latest note</span><strong>${escapeHTML(note?.title || (note ? 'Untitled note' : 'No notes yet'))}</strong><p>${escapeHTML((note?.body || '').replace(/\s+/g, ' ').trim().slice(0, 84) || 'Notes you write appear here.')}</p></div>`;
+    }
+    const g = state.games || {};
+    const st = g.stats || {};
+    return `<div class="fmp fmp--gamecenter" data-variant="${escapeHTML(variant || 'trophies')}"><span class="fmp-gc__trophy">${icon('trophy', 30, 1.7)}</span><strong>${st.wins || 0} wins</strong><small>${(g.achievements || []).length} trophies · ${st.played || 0} games played</small></div>`;
+  }
+  if (type === 'home') {
+    return `
+      <div class="fmp fmp--home" data-variant="${escapeHTML(variant || 'card')}">
+        <span class="sf-kicker">${icon('home', 13)} Ambient Home</span>
+        <strong class="fmp-home__time">${h12}:${mm} <small>${ampm}</small></strong>
+        <span class="fmp-home__date">${dateShort}</span>
+        <div class="fmp-home__tiles" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      </div>`;
+  }
+  if (type === 'photo') {
     const snap = photos.snapshot();
     const item = snap.current || snap.items[0];
-    const now = new Date();
     const minimal = variant === 'minimal';
     return `
       <div class="fmp fmp--photo${minimal ? ' fmp--photo-min' : ''}" style="background-image:url('${escapeHTML(item?.src || 'assets/art/dusk.svg')}')">
@@ -1040,7 +1389,7 @@ function previewHTML(id, variant) {
         </div>
       </div>`;
   }
-  if (id === 'weather') {
+  if (type === 'weather') {
     const data = weather.data;
     const unit = state.units?.temp === 'C' ? 'C' : 'F';
     const cur = data?.current;
@@ -1092,14 +1441,18 @@ function previewHTML(id, variant) {
 function buildManagerCards() {
   const ids = manager.reordering ? manager.reordering.order : enabledIds();
   fmTrack.innerHTML = ids.map((id) => {
-    const variant = normalizeVariant(id, state.faceVariants?.[id]);
+    const stack = stackById(id);
+    if (!stack) return '';
+    const variant = normalizeVariant(stack.type, stack.variant);
     const active = id === currentFace;
+    const meta = FACE_META[stack.type] || FACE_META.home;
     return `
-      <div class="fm-card" data-fm-face="${escapeHTML(id)}">
+      <div class="fm-card" data-fm-face="${escapeHTML(id)}" data-stack-type="${escapeHTML(stack.type)}">
         <div class="fm-card__inner">
-          ${previewHTML(id, variant)}
-          <span class="fm-card__icon" aria-hidden="true">${icon((FACE_META[id] || FACE_META.home).icon, 20, 2)}</span>
-          ${active ? `<span class="fm-card__check" aria-label="Active face">${icon('check', 13, 2.8)}</span>` : ''}
+          ${previewHTML(stack.type, variant)}
+          <span class="fm-card__icon" aria-hidden="true">${icon(meta.icon, 20, 2)}</span>
+          ${active ? `<span class="fm-card__check" aria-label="Active stack">${icon('check', 13, 2.8)}</span>` : ''}
+          <span class="fm-card__name">${escapeHTML(stackTitle(stack))}</span>
         </div>
       </div>`;
   }).join('');
@@ -1176,22 +1529,24 @@ function renderManager() {
     manager.index = clampNumber(manager.index, 0, ids.length - 1);
   }
   const selectedId = manager.reordering ? manager.reordering.dragId : ids[manager.index];
-  fmName.textContent = FACE_TITLES[selectedId] || selectedId;
+  const selectedStack = stackById(selectedId);
+  fmName.textContent = selectedStack ? stackTitle(selectedStack) : 'Stack';
   fmTrack.classList.toggle('is-lifted', manager.lifted && !manager.reordering);
   fmTrack.classList.toggle('is-reordering', !!manager.reordering);
   fmTrack.classList.toggle('is-nudge-left', manager.nudgeDir === -1);
   fmTrack.classList.toggle('is-nudge-right', manager.nudgeDir === 1);
 
   if (manager.reordering) {
-    fmTypes.innerHTML = `<span class="fm-reorder-hint">${icon('layers', 14)} Drag a card to change the order</span>`;
+    fmTypes.innerHTML = `<span class="fm-reorder-hint">${icon('layers', 14)} Reordering stacks</span>`;
     fmDelete.classList.remove('is-visible');
     fmDelete.disabled = true;
     layoutReorderCards();
     return;
   }
 
-  const variants = FACE_VARIANTS[selectedId] || [];
-  const currentVariant = normalizeVariant(selectedId, state.faceVariants?.[selectedId]);
+  const selectedType = selectedStack?.type || 'home';
+  const variants = FACE_VARIANTS[selectedType] || [];
+  const currentVariant = normalizeVariant(selectedType, selectedStack?.variant);
   fmTypes.innerHTML = variants.length
     ? `<span class="fm-types__label">${icon('layers', 13)} Style</span>${variants.map((v) => `<button class="fm-type-chip ripple-host${v.id === currentVariant ? ' is-active' : ''}" type="button" data-fm-variant="${escapeHTML(v.id)}" aria-pressed="${v.id === currentVariant}">${escapeHTML(v.label)}</button>`).join('')}`
     : '';
@@ -1199,7 +1554,7 @@ function renderManager() {
   const canDelete = ids.length > 1;
   fmDelete.classList.toggle('is-visible', manager.lifted && canDelete);
   fmDelete.disabled = !canDelete;
-  fmDelete.querySelector('span').textContent = canDelete ? `Delete ${FACE_TITLES[selectedId] || 'face'}` : 'Keep at least one face';
+  fmDelete.querySelector('span').textContent = canDelete ? `Delete ${selectedStack ? stackTitle(selectedStack) : 'stack'}` : 'Keep at least one stack';
   layoutZoomCards();
 }
 
@@ -1232,8 +1587,8 @@ function nudgeManager(dir) {
   }, 360);
 }
 
-function openManager(startId = currentFace) {
-  if (isManagerOpen() || isLaunchpadOpen() || activeApp || musicOpen() || frameOpen()) return;
+function openManager(startId = currentFace, { dropIn = false } = {}) {
+  if (isManagerOpen() || isLaunchpadOpen() || activeApp || musicOpen() || frameOpen() || isControlOpen()) return;
   const ids = enabledIds();
   manager.index = Math.max(0, ids.indexOf(startId));
   manager.lifted = false;
@@ -1249,10 +1604,17 @@ function openManager(startId = currentFace) {
   managerEl.setAttribute('aria-hidden', 'false');
   buildManagerCards();
   renderManager();
+  if (dropIn) {
+    fmTrack.classList.remove('is-drop-in');
+    void fmTrack.offsetWidth;
+    fmTrack.classList.add('is-drop-in');
+    window.setTimeout(() => fmTrack.classList.remove('is-drop-in'), 900);
+  }
   syncRotationPause();
   window.clearTimeout(chromeTimer);
   chromeTimer = 0;
   dockEl.classList.remove('is-visible');
+  appDock.classList.remove('is-visible');
   window.clearTimeout(islandTimer);
   renderIsland();
   window.requestAnimationFrame(() => { try { fmDone.focus({ preventScroll: true }); } catch (_) { /* ignore */ } });
@@ -1278,45 +1640,17 @@ function deleteManagerFace() {
   const id = ids[manager.index];
   if (!id || ids.length <= 1) return;
   const removedIndex = manager.index;
-  setEnabledFaces(state.enabledFaces.filter((faceId) => faceId !== id));
+  state.stacks = state.stacks.filter((s) => s.id !== id);
+  persist();
   const remaining = enabledIds();
+  const keep = remaining.includes(currentFace) ? currentFace : remaining[Math.min(removedIndex, remaining.length - 1)];
   manager.lifted = false;
-  const curIdx = remaining.indexOf(currentFace);
-  manager.index = curIdx >= 0 ? curIdx : Math.min(removedIndex, remaining.length - 1);
+  rotation.setFaces(rotationFaceDefs(), { currentId: keep });
+  if (rotation.currentId !== currentFace) applyFace(rotation.currentId, { source: 'manager' });
+  restartPhotoTicker();
+  manager.index = Math.max(0, remaining.indexOf(rotation.currentId));
   buildManagerCards();
   renderManager();
-}
-
-function renderAddList(message = '') {
-  const count = enabledIds().length;
-  const atMax = count >= MAX_FACES;
-  fmAddCount.textContent = `${count} / ${MAX_FACES}`;
-  fmAddCount.classList.toggle('is-max', atMax);
-  fmAddList.innerHTML = FACE_DEFS.map((def) => {
-    const on = state.enabledFaces.includes(def.id);
-    const meta = FACE_META[def.id] || FACE_META.home;
-    const limited = atMax && !on;
-    return `
-      <button class="fm-add-row ripple-host${on ? ' is-on' : ''}${limited ? ' is-limited' : ''}" type="button" data-add-face="${def.id}" aria-pressed="${on}" ${limited ? 'aria-disabled="true"' : ''}>
-        <span class="fm-add-row__thumb" style="background:${meta.bg}">${icon(meta.icon, 21, 1.8)}</span>
-        <span class="fm-add-row__text"><strong>${escapeHTML(def.title)}</strong><small>${escapeHTML(meta.tag)}</small></span>
-        <span class="fm-add-row__mark" aria-hidden="true">${icon(on ? 'check' : (limited ? 'lock' : 'plus'), 16, 2.2)}</span>
-      </button>`;
-  }).join('');
-  fmAddLimit.textContent = message;
-  fmAddLimit.classList.toggle('is-visible', !!message);
-}
-
-function openAddPanel() {
-  manager.addOpen = true;
-  manager.lifted = false;
-  manager.dragX = 0;
-  renderManager();
-  renderAddList();
-  fmAddPanel.classList.add('is-open');
-  fmAddPanel.setAttribute('aria-hidden', 'false');
-  fmAdd.classList.add('is-open');
-  fmAdd.setAttribute('aria-expanded', 'true');
 }
 
 function closeAddPanel(skipManagerRefresh = false) {
@@ -1338,39 +1672,7 @@ fmCustomize.addEventListener('click', () => {
 });
 fmAdd.addEventListener('click', () => {
   if (manager.reordering) return;
-  if (manager.addOpen) closeAddPanel();
-  else openAddPanel();
-});
-fmAddPanel.addEventListener('click', (event) => {
-  if (event.target === fmAddPanel) closeAddPanel();
-});
-fmAddList.addEventListener('click', (event) => {
-  const btn = event.target.closest('[data-add-face]');
-  if (!btn) return;
-  const id = btn.dataset.addFace;
-  if (!FACE_ORDER.includes(id)) return;
-  const on = state.enabledFaces.includes(id);
-  const ids = enabledIds();
-  if (on) {
-    if (ids.length <= 1) { renderAddList('Keep at least one face in rotation'); return; }
-    const wasActive = currentFace === id;
-    setEnabledFaces(state.enabledFaces.filter((faceId) => faceId !== id));
-    const remaining = enabledIds();
-    if (wasActive) manager.index = clampNumber(manager.index, 0, remaining.length - 1);
-    else manager.index = Math.max(0, remaining.indexOf(currentFace));
-  } else {
-    if (ids.length >= MAX_FACES) {
-      renderAddList(`Face limit reached. You can keep up to ${MAX_FACES} faces.`);
-      fmAddPanel.classList.remove('is-shake');
-      void fmAddPanel.offsetWidth;
-      fmAddPanel.classList.add('is-shake');
-      return;
-    }
-    setEnabledFaces([...ids, id]);
-  }
-  buildManagerCards();
-  renderManager();
-  renderAddList();
+  openStackEditor();
 });
 
 fmTypes.addEventListener('click', (event) => {
@@ -1427,7 +1729,7 @@ function finishReorder() {
   const { order, dragId, changed } = r;
   manager.reordering = null;
   const keepId = order.includes(currentFace) ? currentFace : order[0];
-  state.enabledFaces = order.slice();
+  state.stacks = order.map((id) => stackById(id)).filter(Boolean);
   persist();
   rotation.setFaces(rotationFaceDefs(), { currentId: keepId });
   manager.index = Math.max(0, order.indexOf(dragId));
@@ -1465,12 +1767,18 @@ function managerPointerDown(event) {
     id: event.pointerId,
     x: event.clientX,
     y: event.clientY,
+    lastX: event.clientX,
+    lastT: performance.now(),
+    vx: 0,
     cardId,
     axis: null,
     moved: false,
     holdTimer: 0,
   };
   manager.pointer = p;
+  try { fmStage.setPointerCapture(event.pointerId); } catch (_) { /* ignore */ }
+  manager.dragX = 0;
+  fmTrack.querySelectorAll('.fm-card').forEach((c) => c.classList.remove('is-dragging-card'));
   if (ids.length > 1) {
     p.holdTimer = window.setTimeout(() => {
       if (manager.pointer !== p || p.moved || manager.lifted) return;
@@ -1488,16 +1796,27 @@ function managerPointerMove(event) {
   }
   const p = manager.pointer;
   if (!p || p.id !== event.pointerId) return;
+  const nowT = performance.now();
+  const dt = Math.max(1, nowT - p.lastT);
+  p.vx = (event.clientX - p.lastX) / dt;
+  p.lastX = event.clientX;
+  p.lastT = nowT;
   const dx = event.clientX - p.x;
   const dy = event.clientY - p.y;
-  if (!p.moved && Math.hypot(dx, dy) > 9) {
+  if (!p.moved && Math.hypot(dx, dy) > 7) {
     p.moved = true;
     window.clearTimeout(p.holdTimer);
     p.holdTimer = 0;
-    p.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+    p.axis = Math.abs(dx) >= Math.abs(dy) * 0.9 ? 'x' : 'y';
   }
   if (p.moved && p.axis === 'x' && !manager.lifted) {
-    manager.dragX = dx * 0.36;
+    const ids = enabledIds();
+    const atEdge = (manager.index === 0 && dx > 0) || (manager.index === ids.length - 1 && dx < 0);
+    const w = fmStage.getBoundingClientRect().width || 600;
+    const raw = dx * (atEdge ? 0.16 : 0.44);
+    manager.dragX = clampNumber(raw, -w * 0.42, w * 0.42);
+    const cur = fmTrack.querySelector('.fm-card.is-current');
+    if (cur) cur.classList.add('is-dragging-card');
     layoutZoomCards();
   }
 }
@@ -1520,7 +1839,7 @@ function managerPointerUp(event) {
   const ady = Math.abs(dy);
   manager.dragX = 0;
 
-  if (!p.moved || (adx < 40 && ady < 40)) {
+  if (!p.moved || (adx < 10 && ady < 10)) {
     if (manager.lifted) {
       manager.lifted = false;
       renderManager();
@@ -1534,8 +1853,8 @@ function managerPointerUp(event) {
     return;
   }
 
-  if (ady >= adx * 1.1) {
-    if (dy < -42) {
+  if (ady >= adx * 1.05) {
+    if (dy < -38) {
       if (ids.length > 1) {
         manager.lifted = true;
         renderManager();
@@ -1543,7 +1862,7 @@ function managerPointerUp(event) {
         nudgeManager(0);
         renderManager();
       }
-    } else if (dy > 42) {
+    } else if (dy > 38) {
       if (manager.lifted) { manager.lifted = false; renderManager(); }
       else layoutZoomCards();
     } else {
@@ -1552,9 +1871,12 @@ function managerPointerUp(event) {
     return;
   }
 
-  if (adx >= 40) {
+  // Fast flick or a clear drag switches cards; the carousel stays smooth mid-drag.
+  const flick = Math.abs(p.vx) > 0.34 && adx > 14;
+  if (adx >= 34 || flick) {
     manager.lifted = false;
-    const dir = dx < 0 ? 1 : -1;
+    const goNext = dx < 0 ? true : dx > 0 ? false : p.vx < 0;
+    const dir = goNext ? 1 : -1;
     const nextIndex = manager.index + dir;
     if (nextIndex < 0 || nextIndex > ids.length - 1) {
       layoutZoomCards();
@@ -1562,6 +1884,8 @@ function managerPointerUp(event) {
     } else {
       setManagerIndex(nextIndex);
     }
+  } else {
+    layoutZoomCards();
   }
 }
 
@@ -1580,30 +1904,92 @@ window.addEventListener('pointercancel', (event) => {
 fmDelete.addEventListener('click', deleteManagerFace);
 
 /* ==========================================================================
-   Launchpad
+   Pinned dock + Launchpad (fly-out, search, drag pinning)
    ========================================================================== */
 let lpLastSwipeAt = -1e9;
 let lpSwipe = null;
+let dockDragAt = -1e9;
+let pinDrag = null;
+let lpCloseAnim = 0;
 
-function buildLaunchpad() {
-  launchpadGrid.innerHTML = APPS.map((a, i) => `
-    <button class="lp-app ripple-host" type="button" data-app-id="${escapeHTML(a.id)}" style="--i:${i}">
-      <span class="lp-app__icon"><img src="apps/icons/${escapeHTML(a.id)}.png" alt="" loading="lazy" decoding="async"></span>
-      <span class="lp-app__label">${escapeHTML(a.name)}</span>
-    </button>`).join('');
+function dockIconHTML(id, extraClass = '') {
+  const def = APP_MAP[id];
+  if (!def) return '';
+  return `<button class="dock-app ripple-host ${extraClass}" type="button" data-dock-app="${escapeHTML(id)}" aria-label="Open ${escapeHTML(def.name)}" title="${escapeHTML(def.name)}"><span class="dock-app__icon"><img src="apps/icons/${escapeHTML(id)}.png" alt="" draggable="false"></span></button>`;
 }
 
-function openLaunchpad() {
-  if (overlayOpen()) return;
+function buildDock() {
+  const pinned = state.dock.filter((id) => APP_MAP[id]);
+  appDock.innerHTML = `
+    <div class="dock-pinned">${pinned.map((id) => dockIconHTML(id)).join('')}</div>
+    <span class="dock-sep" aria-hidden="true"></span>
+    <button class="dock-app dock-app--launchpad ripple-host${isLaunchpadOpen() ? ' is-active' : ''}" type="button" data-dock-launchpad aria-label="Open Launchpad" aria-pressed="${isLaunchpadOpen()}">
+      <span class="dock-app__icon"><img src="apps/icons/launchpad.png" alt="" draggable="false"></span>
+    </button>`;
+}
+
+function filteredApps(query = '') {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return APPS.slice();
+  return APPS.filter((a) => a.name.toLowerCase().includes(q) || String(a.blurb || '').toLowerCase().includes(q));
+}
+
+function buildLaunchpad(query = lpSearch.value) {
+  const list = filteredApps(query);
+  launchpadGrid.innerHTML = list.map((a, i) => `
+    <button class="lp-app ripple-host${state.dock.includes(a.id) ? ' is-pinned' : ''}" type="button" data-app-id="${escapeHTML(a.id)}" style="--i:${i}" aria-label="Open ${escapeHTML(a.name)}">
+      <span class="lp-app__icon"><img src="apps/icons/${escapeHTML(a.id)}.png" alt="" draggable="false" decoding="async"></span>
+      <span class="lp-app__label">${escapeHTML(a.name)}</span>
+      ${state.dock.includes(a.id) ? '<span class="lp-app__pin" aria-hidden="true"></span>' : ''}
+    </button>`).join('');
+  lpEmpty.hidden = list.length > 0;
+  lpCount.textContent = list.length ? `${list.length} apps` : '';
+  lpSearchClear.hidden = !query;
+}
+
+function dockButtonRect() {
+  const b = appDock.querySelector('[data-dock-launchpad]');
+  return b ? b.getBoundingClientRect() : null;
+}
+
+function openLaunchpad(originEl = null) {
+  if (overlayOpen() || isLaunchpadOpen()) return;
   app.dataset.launchpad = 'open';
   launchpadEl.setAttribute('aria-hidden', 'false');
   syncRotationPause();
   window.clearTimeout(chromeTimer);
   chromeTimer = 0;
   dockEl.classList.remove('is-visible');
+  appDock.classList.add('is-visible');
   window.clearTimeout(islandTimer);
+  window.clearTimeout(lpCloseAnim);
+  lpSearch.value = '';
+  buildLaunchpad('');
+  buildDock();
   renderIsland();
   launchpadGrid.scrollTop = 0;
+  try { launchpadEl.getAnimations({ subtree: false }).forEach((a) => a.cancel()); } catch (_) { /* ignore */ }
+  // Fly the app grid out of the Launchpad icon.
+  const origin = (originEl && originEl.getBoundingClientRect ? originEl.getBoundingClientRect() : null) || dockButtonRect();
+  try {
+    launchpadGrid.getAnimations().forEach((a) => a.cancel());
+    const g = launchpadGrid.getBoundingClientRect();
+    if (origin && origin.width && g.width) {
+      const ox = origin.left + origin.width / 2;
+      const oy = origin.top + origin.height / 2;
+      const gx = g.left + g.width / 2;
+      const gy = g.top + g.height / 2;
+      const sc = Math.max(0.08, origin.width / g.width);
+      launchpadGrid.animate([
+        { transform: `translate(${(ox - gx).toFixed(1)}px, ${(oy - gy).toFixed(1)}px) scale(${sc.toFixed(3)})`, opacity: 0.1, filter: 'blur(6px)' },
+        { transform: 'translate(0, 0) scale(1)', opacity: 1, filter: 'blur(0)' },
+      ], { duration: 560, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)' });
+    }
+    ['.lp-head', '.lp-search', '.lp-foot'].forEach((sel, idx) => {
+      const el = launchpadEl.querySelector(sel);
+      if (el) el.animate([{ opacity: 0, transform: 'translateY(-10px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 60 + idx * 45, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)', fill: 'backwards' });
+    });
+  } catch (_) { /* no WAAPI */ }
   window.requestAnimationFrame(() => {
     const first = launchpadGrid.querySelector('.lp-app');
     if (first) { try { first.focus({ preventScroll: true }); } catch (_) { /* ignore */ } }
@@ -1612,26 +1998,175 @@ function openLaunchpad() {
 
 function closeLaunchpad(skipResume = false) {
   if (!isLaunchpadOpen()) return;
-  app.dataset.launchpad = 'closed';
+  try { launchpadGrid.getAnimations().forEach((a) => a.cancel()); } catch (_) { /* ignore */ }
+  app.dataset.launchpad = 'closing';
+  window.clearTimeout(lpCloseAnim);
+  lpCloseAnim = window.setTimeout(() => {
+    app.dataset.launchpad = 'closed';
+    launchpadEl.setAttribute('aria-hidden', 'true');
+  }, 260);
   launchpadEl.setAttribute('aria-hidden', 'true');
-  lpSwipe = null;
-  if (skipResume) { renderIsland(); return; }
+  closeSoftKeyboard();
+  pinDrag = null;
+  if (skipResume) { buildDock(); renderIsland(); return; }
   resumeAfterOverlay();
+  buildDock();
 }
 
+function toggleLaunchpad(originEl = null) {
+  if (isLaunchpadOpen()) closeLaunchpad();
+  else openLaunchpad(originEl);
+}
+
+function setDockFromEvent(clientX, clientY) {
+  if (!pinDrag) return { overDock: false, unpin: false };
+  const rect = appDock.getBoundingClientRect();
+  const overDock = clientX >= rect.left - 26 && clientX <= rect.right + 26 && clientY >= rect.top - 30 && clientY <= rect.bottom + 36;
+  const unpin = pinDrag.from === 'dock' && !overDock && isLaunchpadOpen() && Math.hypot(clientX - pinDrag.x, clientY - pinDrag.y) > 34;
+  dockDrop.classList.toggle('is-active', overDock);
+  dockDrop.classList.toggle('is-unpin', unpin);
+  if (overDock) {
+    const r = appDock.getBoundingClientRect();
+    dockDrop.style.left = `${Math.round(r.left)}px`;
+    dockDrop.style.top = `${Math.round(r.top)}px`;
+    dockDrop.style.width = `${Math.round(r.width)}px`;
+    dockDrop.style.height = `${Math.round(r.height)}px`;
+  }
+  return { overDock, unpin };
+}
+
+function startPinDrag() {
+  if (!pinDrag || pinDrag.started) return;
+  pinDrag.started = true;
+  const def = APP_MAP[pinDrag.appId];
+  const ghost = document.createElement('div');
+  ghost.className = 'dock-ghost';
+  ghost.innerHTML = `<span class="dock-ghost__icon"><img src="apps/icons/${escapeHTML(pinDrag.appId)}.png" alt=""></span><span>${escapeHTML(def?.name || '')}</span>`;
+  document.body.appendChild(ghost);
+  pinDrag.ghost = ghost;
+  document.body.classList.add('is-pinning');
+  if (pinDrag.from === 'dock') pinDrag.el?.classList.add('is-lifted');
+  try { navigator.vibrate?.(8); } catch (_) { /* optional */ }
+}
+
+function movePinDrag(event) {
+  const d = pinDrag;
+  if (!d || d.id !== event.pointerId) return;
+  if (!d.started) {
+    if (d.from === 'dock' && Math.hypot(event.clientX - d.x, event.clientY - d.y) > 10) {
+      window.clearTimeout(d.holdTimer);
+      startPinDrag();
+    } else if (d.from === 'launchpad') {
+      return;
+    }
+  }
+  if (!d.started) return;
+  if (d.ghost) d.ghost.style.transform = `translate(${event.clientX}px, ${event.clientY}px) translate(-50%, -115%)`;
+  const res = setDockFromEvent(event.clientX, event.clientY);
+  d.overDock = res.overDock;
+  d.unpin = res.unpin;
+  if (d.ghost) d.ghost.classList.toggle('is-unpin', !!res.unpin);
+  if (d.ghost) d.ghost.classList.toggle('is-over', !!res.overDock);
+}
+
+function endPinDrag(event) {
+  const d = pinDrag;
+  if (!d || d.id !== event.pointerId) return;
+  window.clearTimeout(d.holdTimer);
+  if (!d.started) { pinDrag = null; return; }
+  dockDragAt = performance.now();
+  const res = setDockFromEvent(event.clientX, event.clientY);
+  pinDrag = null;
+  dockDrop.classList.remove('is-active', 'is-unpin');
+  document.body.classList.remove('is-pinning');
+  d.ghost?.remove();
+  d.el?.classList.remove('is-lifted');
+  const id = d.appId;
+  if (res.overDock) {
+    if (!state.dock.includes(id)) {
+      if (state.dock.length < 6) state.dock.push(id);
+      else state.dock[state.dock.length - 1] = id;
+    } else if (d.from === 'dock') {
+      const btns = Array.from(appDock.querySelectorAll('.dock-pinned [data-dock-app]'));
+      let target = btns.length - 1;
+      for (let i = 0; i < btns.length; i++) {
+        const r = btns[i].getBoundingClientRect();
+        if (event.clientX < r.left + r.width / 2) { target = i; break; }
+      }
+      const cur = state.dock.indexOf(id);
+      state.dock.splice(cur, 1);
+      state.dock.splice(Math.min(target, state.dock.length), 0, id);
+    }
+  } else if (res.unpin) {
+    state.dock = state.dock.filter((x) => x !== id);
+  }
+  persist();
+  applyUiPrefs();
+  buildDock();
+  buildLaunchpad(lpSearch.value);
+}
+
+function onPinDown(event) {
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  const launchBtn = event.target.closest('[data-dock-launchpad]');
+  if (launchBtn) return;
+  const dockBtn = event.target.closest('[data-dock-app]');
+  const lpBtn = !dockBtn && event.target.closest('.lp-app');
+  if (!dockBtn && !lpBtn) return;
+  const appId = dockBtn ? dockBtn.dataset.dockApp : lpBtn.dataset.appId;
+  if (!APP_MAP[appId]) return;
+  pinDrag = {
+    appId, from: dockBtn ? 'dock' : 'launchpad', el: dockBtn || lpBtn, id: event.pointerId,
+    x: event.clientX, y: event.clientY, started: false, overDock: false, unpin: false, ghost: null,
+    holdTimer: window.setTimeout(() => { if (pinDrag && pinDrag.id === event.pointerId) startPinDrag(); }, 300),
+  };
+  try { (dockBtn || lpBtn).setPointerCapture?.(event.pointerId); } catch (_) { /* ignore */ }
+}
+
+appDock.addEventListener('pointerdown', onPinDown);
+launchpadGrid.addEventListener('pointerdown', onPinDown);
+window.addEventListener('pointermove', movePinDrag, { passive: true });
+window.addEventListener('pointerup', endPinDrag);
+window.addEventListener('pointercancel', endPinDrag);
+[appDock, launchpadGrid].forEach((el) => {
+  el.addEventListener('touchmove', (event) => { if (pinDrag?.started) event.preventDefault(); }, { passive: false });
+  el.addEventListener('contextmenu', (event) => event.preventDefault());
+});
+// Once a pin drag has started, keep the browser from claiming the touch as a scroll.
+window.addEventListener('touchmove', (event) => {
+  if (pinDrag?.started && event.cancelable) event.preventDefault();
+}, { passive: false, capture: true });
+
+appDock.addEventListener('click', (event) => {
+  if (performance.now() - dockDragAt < 300) { event.preventDefault(); event.stopPropagation(); return; }
+  const launchBtn = event.target.closest('[data-dock-launchpad]');
+  if (launchBtn) { toggleLaunchpad(launchBtn); return; }
+  const appBtn = event.target.closest('[data-dock-app]');
+  if (appBtn) openApp(appBtn.dataset.dockApp, appBtn.querySelector('.dock-app__icon') || appBtn);
+});
+
 launchpadEl.addEventListener('click', (event) => {
-  if (performance.now() - lpLastSwipeAt < 320) return;
+  if (performance.now() - lpLastSwipeAt < 320 || performance.now() - dockDragAt < 320) return;
   const appBtn = event.target.closest('[data-app-id]');
   if (appBtn) {
     openApp(appBtn.dataset.appId, appBtn.querySelector('.lp-app__icon') || appBtn);
     return;
   }
+  if (event.target.closest('#lp-search-clear')) {
+    lpSearch.value = '';
+    buildLaunchpad('');
+    return;
+  }
   if (event.target.closest('#lp-close')) { closeLaunchpad(); return; }
-  if (event.target === launchpadEl) closeLaunchpad();
 });
+
+lpSearch.addEventListener('input', () => buildLaunchpad(lpSearch.value));
+lpSearch.addEventListener('focus', () => openSoftKeyboard(lpSearch));
+lpSearch.addEventListener('pointerdown', () => openSoftKeyboard(lpSearch));
 
 launchpadEl.addEventListener('pointerdown', (event) => {
   if (event.pointerType === 'mouse' && event.button !== 0) return;
+  if (event.target.closest('.lp-app, .lp-search, .lp-return, .dock')) return;
   lpSwipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
 });
 window.addEventListener('pointermove', (event) => {
@@ -1692,21 +2227,39 @@ function resetAppSurface() {
   appSurface.style.opacity = '';
   appSurface.style.borderRadius = '';
   appSurface.style.transformOrigin = '';
+  delete appSurface.dataset.dragY;
   appWindow.classList.remove('is-revealed');
   appWindow.style.transition = '';
   appSplash.classList.remove('is-gone', 'is-centered', 'is-stuck');
   appSplash.style.transition = '';
   appSplash.style.opacity = '';
+  appSplash.style.transform = '';
+  appSplash.style.filter = '';
+  appSplash.setAttribute('aria-hidden', 'true');
+  if (appRuntime.splashAnim) {
+    try { appRuntime.splashAnim.cancel(); } catch (_) { /* ignore */ }
+    appRuntime.splashAnim = null;
+  }
+  // The closing app must never leave its icon behind in the middle of the screen.
+  appSplashIconWrap.style.transform = '';
+  appSplashIconWrap.style.opacity = '';
+  appSplashIconWrap.style.borderRadius = '';
+  appSplashIconWrap.getAnimations?.().forEach((a) => { try { a.cancel(); } catch (_) { /* ignore */ } });
+  appSplashIcon.src = '';
+  appSplashName.textContent = '';
+  appSplashNote.textContent = '';
   appHomePill.classList.remove('is-active');
 }
 
 function finishAppClose(skipResume = false) {
   clearAppTimers();
+  try { appSplashIconWrap.getAnimations?.().forEach((a) => a.cancel()); } catch (_) { /* ignore */ }
   if (appController && typeof appController.destroy === 'function') {
     try { appController.destroy(); } catch (err) { console.warn('[app] destroy failed', err); }
   }
   appController = null;
   activeApp = null;
+  appOptionsData = {};
   appRuntime.closing = false;
   appRuntime.drag = null;
   app.dataset.app = 'closed';
@@ -1728,7 +2281,7 @@ function closeApp({ skipResume = false } = {}) {
   finishAppClose(skipResume);
 }
 
-function openApp(id, originEl = null) {
+function openApp(id, originEl = null, options = null) {
   const def = getApp(id);
   if (!def) return;
 
@@ -1736,10 +2289,19 @@ function openApp(id, originEl = null) {
   if (originEl && typeof originEl.getBoundingClientRect === 'function') {
     const r = originEl.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) originRect = { left: r.left, top: r.top, width: r.width, height: r.height };
+  } else {
+    const dockBtn = appDock.querySelector(`[data-dock-app="${id}"] .dock-app__icon`);
+    if (dockBtn) {
+      const r = dockBtn.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) originRect = { left: r.left, top: r.top, width: r.width, height: r.height };
+    }
   }
+  appOptionsData = options && typeof options === 'object' ? { ...options } : {};
 
   // Leaving another app directly (Widget Board quick apps).
+  if (isEditorOpen()) closeStackEditor(true);
   if (activeApp) finishAppClose(true);
+  if (isControlOpen()) closeControlCenter(true);
   if (isManagerOpen()) closeManager(true);
   if (isLaunchpadOpen()) closeLaunchpad(true);
   if (musicOpen()) closeMusic();
@@ -1785,6 +2347,7 @@ function openApp(id, originEl = null) {
   window.clearTimeout(chromeTimer);
   chromeTimer = 0;
   dockEl.classList.remove('is-visible');
+  appDock.classList.remove('is-visible');
   window.clearTimeout(islandTimer);
   renderIsland();
 
@@ -1840,6 +2403,14 @@ function finishSwipeClose() {
   if (!activeApp || appRuntime.closing) return;
   appRuntime.closing = true;
   appRuntime.drag = null;
+  // Make sure the splash icon is not mid-flight; it would otherwise float over the close.
+  try { appSplashIconWrap.getAnimations?.().forEach((a) => a.cancel()); } catch (_) { /* ignore */ }
+  appSplash.classList.remove('is-centered');
+  appSplash.classList.add('is-gone');
+  appSplashIconWrap.style.transform = '';
+  appWindow.style.transition = 'transform 0.34s cubic-bezier(0.3, 0, 0.8, 0.15), opacity 0.26s ease';
+  appWindow.style.transform = 'scale(0.94)';
+  appWindow.style.opacity = '0';
   const surface = appSurface;
   surface.style.transition = 'transform 0.34s cubic-bezier(0.3, 0, 0.8, 0.15), opacity 0.28s ease';
   const currentY = surface.dataset.dragY ? Number(surface.dataset.dragY) : 0;
@@ -1861,7 +2432,7 @@ function appBeginDrag(event) {
   const onPill = !!event.target.closest('#app-home-pill');
   const nearBottom = event.clientY >= window.innerHeight - 46 * Math.max(0.85, Math.min(uiScale, 1.3));
   if (!onPill && !nearBottom) return;
-  if (!onPill && event.target.closest('input, textarea, select, button, a, [role="slider"]')) return;
+  if (!onPill && event.target.closest('input, textarea, select, [role="slider"]')) return;
   appRuntime.drag = {
     id: event.pointerId,
     startX: event.clientX,
@@ -1878,7 +2449,11 @@ function appMoveDrag(event) {
   if (!d.moved) {
     d.moved = true;
     appStage.classList.add('is-dragging');
+    window.clearTimeout(appRuntime.transition);
+    appSurface.style.transition = 'none';
+    appSplash.classList.add('is-gone');
   }
+  appRuntime.clickGuardUntil = performance.now() + 380;
   if (dy > 0) dy *= 0.22;
   const p = clamp01(-dy / (window.innerHeight * 0.42));
   appSurface.dataset.dragY = String(dy);
@@ -1894,6 +2469,7 @@ function appEndDrag(event) {
   const moved = d.moved;
   appRuntime.drag = null;
   if (!moved) return;
+  appRuntime.clickGuardUntil = performance.now() + 380;
   const p = clamp01(-dy / (window.innerHeight * 0.42));
   if (p >= 0.2 || dy <= -64) {
     finishSwipeClose();
@@ -1905,12 +2481,23 @@ function appEndDrag(event) {
   appSurface.style.opacity = '';
   appSurface.style.borderRadius = '';
   delete appSurface.dataset.dragY;
+  appWindow.style.transition = '';
+  appWindow.style.transform = '';
+  appWindow.style.opacity = '';
   window.clearTimeout(appRuntime.transition);
   appRuntime.transition = window.setTimeout(() => {
     appRuntime.transition = 0;
     appSurface.style.transition = '';
   }, 440);
 }
+
+// A swipe that starts on a button must not also count as a button tap.
+document.addEventListener('click', (event) => {
+  if (performance.now() < (appRuntime.clickGuardUntil || 0) && activeApp) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}, true);
 
 appStage.addEventListener('pointerdown', appBeginDrag);
 window.addEventListener('pointermove', appMoveDrag, { passive: true });
@@ -1999,8 +2586,14 @@ function usePhotoOnFace(id) {
   const idx = snap.items.findIndex((it) => it.id === id);
   if (idx < 0) return;
   photos.setCurrent(idx, { reason: 'manual' });
-  if (!enabledIds().includes('photo')) setEnabledFaces([...enabledIds(), 'photo']);
-  if (rotation && enabledIds().includes('photo')) rotation.goTo('photo', { source: 'api' });
+  let photoStack = state.stacks.find((s) => s.type === 'photo');
+  if (!photoStack) {
+    photoStack = { id: nextStackId('photo'), type: 'photo', variant: 'stacked', title: '' };
+    state.stacks.push(photoStack);
+    persist();
+    rotation.setFaces(rotationFaceDefs(), { currentId: rotation.currentId });
+  }
+  if (rotation) rotation.goTo(photoStack.id, { source: 'api' });
   closeApp();
 }
 
@@ -2017,6 +2610,671 @@ function prepareReturn() {
   if (frameOpen()) closePictureFrame();
   if (activeApp) finishAppClose(true);
 }
+
+/* ==========================================================================
+   Shared actions: refresh, caches, notifications, fullscreen
+   ========================================================================== */
+async function refreshAllData() {
+  await Promise.allSettled([weather.load({ force: true }), news.load({ force: true })]);
+  if (activeApp) appController?.refresh?.();
+  pushNotification('system', 'Synced', 'Weather and news are up to date.');
+}
+
+async function clearAppCaches() {
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+  } catch (_) { /* ignore */ }
+  return true;
+}
+
+function pushNotification(appId, title, body) {
+  const n = {
+    id: `n-${Date.now().toString(36)}-${Math.floor(Math.random() * 999)}`,
+    app: String(appId || 'system'),
+    title: String(title || 'Notification').slice(0, 80),
+    body: String(body || '').slice(0, 200),
+    ts: Date.now(),
+  };
+  state.notifications.unshift(n);
+  state.notifications = state.notifications.slice(0, 30);
+  persist();
+  if (isControlOpen()) renderControlCenter();
+  try { if (navigator.vibrate && !state.ui.dnd) navigator.vibrate(14); } catch (_) { /* optional */ }
+  return n;
+}
+
+let fsTriedAt = -1e9;
+function requestAppFullscreen() {
+  if (!state.ui.fullscreen || document.fullscreenElement) return;
+  const now = performance.now();
+  if (now - fsTriedAt < 2500) return;
+  fsTriedAt = now;
+  const el = document.documentElement;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!req) return;
+  try {
+    const p = req.call(el, { navigationUI: 'hide' });
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch (_) { /* not allowed here */ }
+  try { const p = screen.orientation?.lock?.('landscape'); if (p && p.catch) p.catch(() => {}); } catch (_) { /* ignore */ }
+  try { const p = navigator.keyboard?.lock?.(); if (p && p.catch) p.catch(() => {}); } catch (_) { /* ignore */ }
+}
+
+function exitAppFullscreen() {
+  try {
+    if (document.fullscreenElement && document.exitFullscreen) {
+      const p = document.exitFullscreen();
+      if (p && p.catch) p.catch(() => {});
+    }
+  } catch (_) { /* ignore */ }
+}
+
+/* ==========================================================================
+   Stack Editor — pick a category, preset, style and name, then add
+   ========================================================================== */
+const SE_CATS = [
+  { id: 'all', label: 'All', icon: 'grid', types: STACK_TYPE_IDS },
+  { id: 'essentials', label: 'Essentials', icon: 'sparkle', types: ['home', 'photo', 'weather', 'news'] },
+  { id: 'clocks', label: 'Clocks', icon: 'clock', types: ['analog', 'digital', 'modular'] },
+  { id: 'planner', label: 'Planner', icon: 'calendar', types: ['calendar', 'reminders', 'notes'] },
+  { id: 'play', label: 'Play', icon: 'trophy', types: ['game-center'] },
+];
+const se = { tab: 'type', cat: 'all', type: 'analog', variant: 'classic', title: '' };
+
+function seCatTypes() {
+  return (SE_CATS.find((c) => c.id === se.cat) || SE_CATS[0]).types;
+}
+
+function openStackEditor() {
+  if (isEditorOpen() || manager.reordering) return;
+  if (manager.addOpen) closeAddPanel(true);
+  manager.lifted = false;
+  manager.dragX = 0;
+  renderManager();
+  se.tab = 'type';
+  se.cat = 'all';
+  if (!STACK_TYPE_IDS.includes(se.type)) se.type = 'analog';
+  se.variant = normalizeVariant(se.type, se.variant);
+  se.title = '';
+  app.dataset.editor = 'open';
+  stackEditorEl.setAttribute('aria-hidden', 'false');
+  renderStackEditor();
+  renderIsland();
+}
+
+function closeStackEditor(skipManager = false) {
+  if (!isEditorOpen()) return;
+  app.dataset.editor = 'closed';
+  stackEditorEl.setAttribute('aria-hidden', 'true');
+  closeSoftKeyboard();
+  if (!skipManager && isManagerOpen()) { buildManagerCards(); renderManager(); }
+  renderIsland();
+}
+
+function renderStackEditor() {
+  const meta = FACE_META[se.type] || FACE_META.home;
+  const count = state.stacks.length;
+  const atMax = count >= MAX_FACES;
+  seIcon.innerHTML = icon(meta.icon, 20, 2);
+  seTitle.textContent = se.title.trim() || `New ${FACE_TITLES[se.type] || 'stack'}`;
+  stackEditorEl.querySelectorAll('[data-se-tab]').forEach((b) => {
+    const on = b.dataset.seTab === se.tab;
+    b.classList.toggle('is-active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  seCats.innerHTML = SE_CATS.map((c) => `
+    <button class="se-cat ripple-host${c.id === se.cat ? ' is-active' : ''}" type="button" data-se-cat="${c.id}" aria-pressed="${c.id === se.cat}">
+      <span>${icon(c.icon, 16)}</span><small>${c.label}</small>
+    </button>`).join('');
+  const variant = normalizeVariant(se.type, se.variant);
+  seStage.innerHTML = `
+    <div class="se-preview-wrap">
+      <div class="se-preview${se.tab === 'style' ? ' is-swapping' : ''}" id="se-preview">${previewHTML(se.type, variant)}</div>
+      <div class="se-preview__meta"><strong>${escapeHTML(se.title.trim() || FACE_TITLES[se.type] || 'Stack')}</strong><small>${escapeHTML(meta.tag)}</small></div>
+    </div>`;
+  if (se.tab === 'type') {
+    const types = seCatTypes();
+    seCustom.innerHTML = `
+      <div class="se-custom__head"><span class="app-eyebrow">${icon('layers', 13)} Stack type</span><small>${types.length} preset${types.length === 1 ? '' : 's'}</small></div>
+      <div class="se-list hide-scrollbar">
+        ${types.map((type) => {
+          const m = FACE_META[type] || FACE_META.home;
+          return `<button class="se-type-row ripple-host${type === se.type ? ' is-active' : ''}" type="button" data-se-type="${type}" aria-pressed="${type === se.type}">
+            <span class="se-type-row__thumb" style="background:${m.bg}">${icon(m.icon, 20, 1.9)}</span>
+            <span class="se-type-row__text"><strong>${escapeHTML(FACE_TITLES[type] || type)}</strong><small>${escapeHTML(m.tag)}</small></span>
+            <span class="se-type-row__check">${icon(type === se.type ? 'check' : 'plus', 14, 2.4)}</span>
+          </button>`;
+        }).join('')}
+      </div>`;
+  } else if (se.tab === 'style') {
+    const variants = FACE_VARIANTS[se.type] || [];
+    seCustom.innerHTML = `
+      <div class="se-custom__head"><span class="app-eyebrow">${icon('palette', 13)} Style</span><small>${variants.length} look${variants.length === 1 ? '' : 's'}</small></div>
+      <div class="se-list hide-scrollbar">
+        ${variants.map((v) => `
+          <button class="se-style-row ripple-host${v.id === variant ? ' is-active' : ''}" type="button" data-se-variant="${escapeHTML(v.id)}" aria-pressed="${v.id === variant}">
+            <span class="se-style-row__art">${previewHTML(se.type, v.id)}</span>
+            <span class="se-style-row__text"><strong>${escapeHTML(v.label)}</strong><small>${escapeHTML(FACE_TITLES[se.type] || '')} · ${escapeHTML(v.label)}</small></span>
+            <span class="se-type-row__check">${icon(v.id === variant ? 'check' : 'plus', 14, 2.4)}</span>
+          </button>`).join('')}
+      </div>`;
+  } else {
+    seCustom.innerHTML = `
+      <div class="se-custom__head"><span class="app-eyebrow">${icon('edit', 13)} Details</span><small>${count} / ${MAX_FACES} stacks used</small></div>
+      <div class="se-details hide-scrollbar">
+        <label class="se-field"><span>Stack name</span>
+          <input id="se-name" type="text" inputmode="none" autocomplete="off" maxlength="30" placeholder="${escapeHTML(FACE_TITLES[se.type] || 'Stack')}" value="${escapeHTML(se.title)}" aria-label="Stack name">
+        </label>
+        <div class="se-info-card">
+          <div><small>Type</small><strong>${escapeHTML(FACE_TITLES[se.type] || '')}</strong></div>
+          <div><small>Style</small><strong>${escapeHTML((FACE_VARIANTS[se.type] || []).find((v) => v.id === variant)?.label || 'Default')}</strong></div>
+          <div><small>Rotation</small><strong>${state.rotationDuration}s per stack</strong></div>
+        </div>
+        <p class="se-detail-note">${escapeHTML(meta.tag)}. Add the same type more than once to keep several styles in rotation.</p>
+      </div>`;
+    const input = seCustom.querySelector('#se-name');
+    if (input) input.addEventListener('input', () => {
+      se.title = input.value;
+      const metaName = seStage.querySelector('.se-preview__meta strong');
+      if (metaName) metaName.textContent = se.title.trim() || FACE_TITLES[se.type] || 'Stack';
+      seTitle.textContent = se.title.trim() || `New ${FACE_TITLES[se.type] || 'stack'}`;
+    });
+  }
+  seAdd.disabled = atMax;
+  seAdd.textContent = atMax ? 'Limit reached' : 'Add stack';
+  try {
+    seStage.firstElementChild?.animate([{ opacity: 0, transform: 'translateY(8px) scale(0.985)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)' });
+  } catch (_) { /* ignore */ }
+}
+
+function editorSelectType(type) {
+  if (!STACK_TYPE_IDS.includes(type)) return;
+  se.type = type;
+  se.variant = defaultVariantFor(type);
+  se.title = '';
+  renderStackEditor();
+}
+
+function addStackFromEditor() {
+  if (state.stacks.length >= MAX_FACES) {
+    stackEditorEl.classList.remove('is-shake');
+    void stackEditorEl.offsetWidth;
+    stackEditorEl.classList.add('is-shake');
+    return;
+  }
+  const id = nextStackId(se.type);
+  const stack = { id, type: se.type, variant: normalizeVariant(se.type, se.variant), title: se.title.trim().slice(0, 30) };
+  state.stacks.push(stack);
+  persist();
+  rotation.setFaces(rotationFaceDefs(), { currentId: id });
+  applyFace(id, { source: 'editor' });
+  closeStackEditor(true);
+  const ids = enabledIds();
+  manager.index = Math.max(0, ids.indexOf(id));
+  manager.lifted = false;
+  buildManagerCards();
+  renderManager();
+  // The new stack drops into its place while the other cards make room.
+  const card = fmTrack.querySelector(`.fm-card[data-fm-face="${id}"]`);
+  if (card) {
+    card.classList.add('is-arriving');
+    window.setTimeout(() => card.classList.remove('is-arriving'), 850);
+  }
+  fmTrack.classList.remove('is-drop-in');
+  void fmTrack.offsetWidth;
+  fmTrack.classList.add('is-drop-in');
+  window.setTimeout(() => fmTrack.classList.remove('is-drop-in'), 900);
+  try { currentStack()?.id === id && renderIsland(); } catch (_) { /* ignore */ }
+}
+
+stackEditorEl.addEventListener('click', (event) => {
+  const tab = event.target.closest('[data-se-tab]');
+  if (tab) { se.tab = tab.dataset.seTab; renderStackEditor(); return; }
+  const cat = event.target.closest('[data-se-cat]');
+  if (cat) {
+    se.cat = cat.dataset.seCat;
+    const types = seCatTypes();
+    if (!types.includes(se.type)) { se.type = types[0]; se.variant = defaultVariantFor(se.type); se.title = ''; }
+    renderStackEditor();
+    return;
+  }
+  const typeBtn = event.target.closest('[data-se-type]');
+  if (typeBtn) { editorSelectType(typeBtn.dataset.seType); return; }
+  const variantBtn = event.target.closest('[data-se-variant]');
+  if (variantBtn) { se.variant = normalizeVariant(se.type, variantBtn.dataset.seVariant); renderStackEditor(); return; }
+});
+seCancel.addEventListener('click', () => closeStackEditor());
+seAdd.addEventListener('click', addStackFromEditor);
+
+/* ==========================================================================
+   Control Center — pull down from the top edge
+   ========================================================================== */
+let ccOpenAt = -1e9;
+let ccCloseDrag = null;
+
+function ccDateLabel() {
+  const now = new Date();
+  return `${now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })} · ${now.getHours() % 12 || 12}:${pad2(now.getMinutes())} ${now.getHours() >= 12 ? 'PM' : 'AM'}`;
+}
+
+function ccMediaHTML() {
+  const st = sound.getState();
+  const active = st.playing || st.position > 0.4;
+  if (!active) {
+    return `<div class="cc-media cc-media--idle"><span class="cc-media__art cc-media__art--idle">${icon('music', 22)}</span><div class="cc-media__text"><strong>Nothing playing</strong><small>Open Music for soundscapes</small></div><button class="cc-pill-btn ripple-host" type="button" data-cc-shortcut="music">${icon('play', 15)} Music</button></div>`;
+  }
+  return `
+    <div class="cc-media">
+      <span class="cc-media__art"><img src="${escapeHTML(st.track.cover)}" alt=""></span>
+      <div class="cc-media__text"><strong>${escapeHTML(st.track.title)}</strong><small>${escapeHTML(st.track.artist)}${st.muted ? ' · Muted' : ''}</small></div>
+      <div class="cc-media__bars" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <button class="cc-round-btn ripple-host" type="button" data-cc-media="toggle" aria-label="${st.playing ? 'Pause' : 'Play'}">${icon(st.playing ? 'pause' : 'play', 18)}</button>
+      <button class="cc-round-btn ripple-host" type="button" data-cc-media="open" aria-label="Open player">${icon('media', 18)}</button>
+    </div>`;
+}
+
+function ccLiveItems() {
+  const items = [];
+  const now = Date.now();
+  if (state.timer?.running) {
+    items.push({ kind: 'timer', icon: 'timer', title: state.timer.label || 'Timer', sub: `${formatClock(Math.max(0, Math.ceil((state.timer.endsAt - now) / 1000)))} left`, app: 'clock', tab: 'timer' });
+  }
+  const alarm = nextAlarmInfo();
+  if (alarm) {
+    const d = alarm.when;
+    const h = d.getHours() % 12 || 12;
+    items.push({ kind: 'alarm', icon: 'alarm', title: alarm.alarm.label || 'Alarm', sub: `Next alarm · ${h}:${pad2(d.getMinutes())} ${d.getHours() >= 12 ? 'PM' : 'AM'}`, app: 'clock', tab: 'alarms' });
+  }
+  const iso = todayIso();
+  const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+  const events = (state.calendar?.events || []).filter((e) => e.date === iso && e.time).sort((a, b) => a.time.localeCompare(b.time)).filter((e) => { const [h, m] = e.time.split(':').map(Number); return h * 60 + m >= nowMin; }).slice(0, 2);
+  events.forEach((e) => {
+    const [h, m] = e.time.split(':').map(Number);
+    items.push({ kind: 'event', icon: 'calendar', title: e.title, sub: `${h % 12 || 12}:${pad2(m)} ${h >= 12 ? 'PM' : 'AM'} · Upcoming event`, app: 'calendar' });
+  });
+  (state.reminders || []).filter((r) => !r.done).slice(0, 2).forEach((r) => {
+    items.push({ kind: 'reminder', icon: 'bell', title: r.text, sub: 'Open reminder', app: 'reminders' });
+  });
+  return items;
+}
+
+function renderControlCenter() {
+  if (!ccBody) return;
+  const ui = state.ui;
+  const darkOn = state.theme.scheme === 'dark';
+  const wifiOn = !!ui.wifi;
+  const dndOn = !!ui.dnd;
+  const nightOn = !!ui.nightMode;
+  const live = ccLiveItems();
+  const notifs = state.notifications || [];
+  const now = Date.now();
+  ccBody.innerHTML = `
+    <header class="cc-head">
+      <div><span class="cc-eyebrow">Control Center</span><h2 id="cc-datetime">${escapeHTML(ccDateLabel())}</h2></div>
+      <button class="cc-done ripple-host" type="button" data-cc-close>Done</button>
+    </header>
+    <div class="cc-top">
+      <div class="cc-tiles">
+        <button class="cc-tile ripple-host${wifiOn ? ' is-on' : ''}" type="button" data-cc-toggle="wifi" aria-pressed="${wifiOn}"><span class="cc-tile__icon">${icon('wifi', 20)}</span><span class="cc-tile__text"><strong>Wi-Fi</strong><small>${wifiOn ? escapeHTML(ui.wifiName) : 'Off'}</small></span></button>
+        <button class="cc-tile ripple-host${dndOn ? ' is-on' : ''}" type="button" data-cc-toggle="dnd" aria-pressed="${dndOn}"><span class="cc-tile__icon">${icon('moon', 20)}</span><span class="cc-tile__text"><strong>Do Not Disturb</strong><small>${dndOn ? 'On' : 'Off'}</small></span></button>
+        <button class="cc-tile ripple-host${darkOn ? ' is-on' : ''}" type="button" data-cc-toggle="dark" aria-pressed="${darkOn}"><span class="cc-tile__icon">${icon(darkOn ? 'moon' : 'sun', 20)}</span><span class="cc-tile__text"><strong>${darkOn ? 'Dark' : 'Light'}</strong><small>${darkOn ? 'Dark mode on' : 'Light mode on'}</small></span></button>
+        <button class="cc-tile ripple-host${nightOn ? ' is-on' : ''}" type="button" data-cc-toggle="night" aria-pressed="${nightOn}"><span class="cc-tile__icon">${icon('sparkle', 20)}</span><span class="cc-tile__text"><strong>Night mode</strong><small>${nightOn ? 'On' : 'Off'}</small></span></button>
+      </div>
+      <div class="cc-sliders">
+        <div class="cc-slider-row"><span class="cc-slider-ico">${icon('brightness', 17)}</span><div class="cc-slider-main"><div class="cc-slider-head"><small>Brightness</small><b data-m3s-out="brightness">${Math.round(ui.brightness * 100)}%</b></div>${m3Slider({ key: 'brightness', value: ui.brightness, min: 0.25, max: 1, step: 0.05, format: 'percent', ariaLabel: 'Brightness' })}</div></div>
+        <div class="cc-slider-row"><span class="cc-slider-ico">${icon('volume', 17)}</span><div class="cc-slider-main"><div class="cc-slider-head"><small>Media volume</small><b data-m3s-out="volume">${Math.round(ui.volume * 100)}%</b></div>${m3Slider({ key: 'volume', value: ui.volume, min: 0, max: 1, step: 0.05, format: 'percent', ariaLabel: 'Media volume' })}</div></div>
+        <div class="cc-slider-row"><span class="cc-slider-ico">${icon('alarm', 17)}</span><div class="cc-slider-main"><div class="cc-slider-head"><small>Alarm volume</small><b data-m3s-out="alarmVolume">${Math.round(ui.alarmVolume * 100)}%</b></div>${m3Slider({ key: 'alarmVolume', value: ui.alarmVolume, min: 0, max: 1, step: 0.05, format: 'percent', ariaLabel: 'Alarm volume' })}</div></div>
+      </div>
+    </div>
+    ${ccMediaHTML()}
+    <div class="cc-shortcuts">
+      <button class="cc-shortcut ripple-host" type="button" data-cc-shortcut="alarms"><span>${icon('alarm', 20)}</span><strong>Alarms</strong></button>
+      <button class="cc-shortcut ripple-host" type="button" data-cc-shortcut="home"><span>${icon('home', 20)}</span><strong>Home</strong></button>
+      <button class="cc-shortcut ripple-host" type="button" data-cc-shortcut="frame"><span>${icon('frame', 20)}</span><strong>Picture Frame</strong></button>
+      <button class="cc-shortcut ripple-host" type="button" data-cc-shortcut="musicapp"><span>${icon('music', 20)}</span><strong>Music</strong></button>
+    </div>
+    <section class="cc-section">
+      <div class="cc-section__head"><span class="app-eyebrow">${icon('sparkle', 13)} Live activities</span><small>${live.length}</small></div>
+      ${live.length ? `<div class="cc-list">${live.map((it) => `
+        <button class="cc-row ripple-host" type="button" data-cc-live="${it.kind}" data-cc-app="${it.app}" data-cc-tab="${it.tab || ''}">
+          <span class="cc-row__icon">${icon(it.icon, 18)}</span>
+          <span class="cc-row__text"><strong>${escapeHTML(it.title)}</strong><small>${escapeHTML(it.sub)}</small></span>
+          <span class="cc-row__arrow">${icon('chevronRight', 15)}</span>
+        </button>`).join('')}</div>` : `<p class="cc-empty">No live activities right now</p>`}
+    </section>
+    <section class="cc-section">
+      <div class="cc-section__head"><span class="app-eyebrow">${icon('bell', 13)} Notifications</span>${notifs.length ? '<button class="cc-link ripple-host" type="button" data-cc-clear-notifs>Clear all</button>' : `<small>${notifs.length}</small>`}</div>
+      ${notifs.length ? `<div class="cc-list">${notifs.map((n) => `
+        <div class="cc-row cc-row--notif">
+          <span class="cc-row__icon">${icon(n.app === 'clock' ? 'alarm' : n.app === 'system' ? 'refresh' : 'bell', 18)}</span>
+          <span class="cc-row__text"><strong>${escapeHTML(n.title)}</strong><small>${escapeHTML(n.body)} · ${escapeHTML(timeAgoLabel(n.ts, now))}</small></span>
+          <button class="cc-row__x ripple-host" type="button" data-cc-dismiss="${escapeHTML(n.id)}" aria-label="Dismiss notification">${icon('close', 13)}</button>
+        </div>`).join('')}</div>` : `<p class="cc-empty">No notifications</p>`}
+    </section>`;
+}
+
+function timeAgoLabel(ts, now = Date.now()) {
+  const m = Math.floor(Math.max(0, now - Number(ts || 0)) / 60000);
+  if (m < 1) return 'Just now';
+  if (m < 60) return `${m} min ago`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h} hr ago` : `${Math.floor(h / 24)} d ago`;
+}
+
+function openControlCenter() {
+  if (isControlOpen() || isEditorOpen() || isManagerOpen() || isLaunchpadOpen() || musicOpen() || frameOpen()) return;
+  app.dataset.control = 'open';
+  controlEl.setAttribute('aria-hidden', 'false');
+  ccOpenAt = performance.now();
+  closeSoftKeyboard();
+  renderControlCenter();
+  syncRotationPause();
+  window.clearTimeout(chromeTimer);
+  chromeTimer = 0;
+  dockEl.classList.remove('is-visible');
+  appDock.classList.remove('is-visible');
+  window.clearTimeout(islandTimer);
+  renderIsland();
+}
+
+function closeControlCenter(skipResume = false) {
+  if (!isControlOpen()) return;
+  app.dataset.control = 'closed';
+  controlEl.setAttribute('aria-hidden', 'true');
+  controlEl.style.removeProperty('--cc-pull');
+  ccCloseDrag = null;
+  if (skipResume) { renderIsland(); return; }
+  if (activeApp) { syncRotationPause(); renderIsland(); return; }
+  resumeAfterOverlay();
+}
+
+ccBody.addEventListener('click', (event) => {
+  if (event.target.closest('[data-cc-close]')) { closeControlCenter(); return; }
+  const toggle = event.target.closest('[data-cc-toggle]');
+  if (toggle) {
+    const key = toggle.dataset.ccToggle;
+    if (key === 'wifi') setUiPref('wifi', !state.ui.wifi);
+    else if (key === 'dnd') setUiPref('dnd', !state.ui.dnd);
+    else if (key === 'night') setUiPref('nightMode', !state.ui.nightMode);
+    else if (key === 'dark') {
+      if (state.theme.scheme === 'dark') setScheme('light');
+      else setScheme('dark');
+    }
+    renderControlCenter();
+    renderIsland();
+    return;
+  }
+  const media = event.target.closest('[data-cc-media]');
+  if (media) {
+    if (media.dataset.ccMedia === 'toggle') { sound.prime(); sound.toggle(); }
+    else { closeControlCenter(true); openMusic(); }
+    return;
+  }
+  const shortcut = event.target.closest('[data-cc-shortcut]');
+  if (shortcut) {
+    const kind = shortcut.dataset.ccShortcut;
+    if (kind === 'music') { closeControlCenter(true); openMusic(); return; }
+    closeControlCenter(true);
+    if (kind === 'alarms') openApp('clock', null, { tab: 'alarms' });
+    else if (kind === 'home') openApp('home', null);
+    else if (kind === 'frame') startPictureFrame();
+    else if (kind === 'musicapp') openApp('music', null);
+    return;
+  }
+  const liveRow = event.target.closest('[data-cc-live]');
+  if (liveRow) {
+    const appId = liveRow.dataset.ccApp;
+    const tab = liveRow.dataset.ccTab;
+    closeControlCenter(true);
+    openApp(appId, null, tab ? { tab } : null);
+    return;
+  }
+  const dismiss = event.target.closest('[data-cc-dismiss]');
+  if (dismiss) {
+    state.notifications = state.notifications.filter((n) => n.id !== dismiss.dataset.ccDismiss);
+    persist(); renderControlCenter(); return;
+  }
+  if (event.target.closest('[data-cc-clear-notifs]')) {
+    state.notifications = []; persist(); renderControlCenter(); return;
+  }
+});
+ccScrim.addEventListener('click', () => closeControlCenter());
+
+// M3 sliders inside Control Center (delegated on ccBody, survives re-renders).
+const ccSliderDetach = attachM3Sliders(ccBody, (key, value, phase) => {
+  if (key === 'brightness') {
+    state.ui.brightness = Math.min(1, Math.max(0.25, value));
+    if (phase === 'end') persist();
+    applyUiPrefs();
+  } else if (key === 'volume') {
+    state.ui.volume = value;
+    sound.volume = Math.max(0.05, value);
+    if (phase === 'end') persist();
+    applyUiPrefs();
+  } else if (key === 'alarmVolume') {
+    state.ui.alarmVolume = value;
+    if (phase === 'end') persist();
+  }
+});
+
+// Drag the panel up to close it.
+ccHandle.addEventListener('pointerdown', (event) => {
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  ccCloseDrag = { id: event.pointerId, y: event.clientY, dy: 0 };
+  try { ccHandle.setPointerCapture(event.pointerId); } catch (_) { /* ignore */ }
+});
+window.addEventListener('pointermove', (event) => {
+  if (!ccCloseDrag || ccCloseDrag.id !== event.pointerId) return;
+  const dy = Math.min(0, event.clientY - ccCloseDrag.y);
+  ccCloseDrag.dy = dy;
+  ccPanel.style.transform = `translateY(${(dy * 0.85).toFixed(1)}px)`;
+}, { passive: true });
+window.addEventListener('pointerup', (event) => {
+  if (!ccCloseDrag || ccCloseDrag.id !== event.pointerId) return;
+  const dy = ccCloseDrag.dy;
+  ccCloseDrag = null;
+  ccPanel.style.transform = '';
+  if (dy < -54) closeControlCenter();
+});
+
+// Pull down from the top edge to open Control Center.
+let ccPull = null;
+window.addEventListener('pointerdown', (event) => {
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  if (isControlOpen() || isEditorOpen() || isManagerOpen() || isLaunchpadOpen() || musicOpen() || frameOpen()) return;
+  if (event.clientY > 34 * Math.max(0.85, uiScale)) return;
+  ccPull = { id: event.pointerId, x: event.clientX, y: event.clientY, started: false };
+}, true);
+window.addEventListener('pointermove', (event) => {
+  const p = ccPull;
+  if (!p || p.id !== event.pointerId) return;
+  const dx = event.clientX - p.x;
+  const dy = event.clientY - p.y;
+  if (!p.started && dy > 8 && dy > Math.abs(dx) * 1.15) {
+    p.started = true;
+    controlEl.classList.add('is-pulling');
+    window.clearTimeout(chromeTimer);
+  }
+  if (p.started) {
+    controlEl.style.setProperty('--cc-pull', `${Math.min(window.innerHeight * 0.8, dy * 0.9).toFixed(1)}px`);
+  }
+}, { passive: true });
+function endCcPull(event) {
+  const p = ccPull;
+  if (!p || p.id !== event.pointerId) return;
+  ccPull = null;
+  if (!p.started) return;
+  const dy = event.clientY - p.y;
+  controlEl.classList.remove('is-pulling');
+  controlEl.style.removeProperty('--cc-pull');
+  if (dy > 58) openControlCenter();
+}
+window.addEventListener('pointerup', endCcPull);
+window.addEventListener('pointercancel', endCcPull);
+
+/* ==========================================================================
+   HorizonOS software keyboard — Material You keys for every text field
+   ========================================================================== */
+const KB_LETTERS = [
+  ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
+  ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
+  ['z', 'x', 'c', 'v', 'b', 'n', 'm'],
+];
+const KB_SYMBOLS = [
+  ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
+  ['-', '/', ':', ';', '(', ')', '$', '&', '@'],
+  ['.', ',', '?', '!', "'", '"', '#'],
+];
+let kbTarget = null;
+let kbShift = false;
+let kbMode = 'abc';
+let kbBuilt = false;
+
+function isTextTarget(el) {
+  if (!el || !(el instanceof HTMLElement)) return false;
+  if (el.dataset.nativeKb !== undefined) return false;
+  if (el.tagName === 'TEXTAREA') return true;
+  if (el.tagName !== 'INPUT') return false;
+  const type = (el.getAttribute('type') || 'text').toLowerCase();
+  return ['text', 'search', 'email', 'url', 'tel'].includes(type);
+}
+
+function kbKeyLabel(k) {
+  return kbMode === 'abc' && kbShift ? k.toUpperCase() : k;
+}
+
+function renderSoftKeyboard() {
+  const rows = kbMode === 'abc' ? KB_LETTERS : KB_SYMBOLS;
+  const keyHTML = (k) => `<button class="kb-key ripple-host" type="button" tabindex="-1" data-k="${escapeHTML(k)}">${escapeHTML(kbKeyLabel(k))}</button>`;
+  softKb.innerHTML = `
+    <div class="kb-top">
+      <span class="kb-brand">${icon('keyboard', 15)} Horizon Keys</span>
+      <button class="kb-hide ripple-host" type="button" tabindex="-1" data-k="hide">${icon('chevronLeft', 14)} Hide</button>
+    </div>
+    <div class="kb-rows">
+      <div class="kb-row kb-row--1">${rows[0].map(keyHTML).join('')}</div>
+      <div class="kb-row kb-row--2">${kbMode === 'abc' ? `<button class="kb-key kb-key--mod ripple-host${kbShift ? ' is-active' : ''}" type="button" tabindex="-1" data-k="shift" aria-label="Shift">⇧</button>` : ''}${rows[1].map(keyHTML).join('')}<button class="kb-key kb-key--mod ripple-host" type="button" tabindex="-1" data-k="back" aria-label="Backspace">⌫</button></div>
+      <div class="kb-row kb-row--3">
+        <button class="kb-key kb-key--mod ripple-host" type="button" tabindex="-1" data-k="mode">${kbMode === 'abc' ? '?123' : 'ABC'}</button>
+        ${rows[2].map(keyHTML).join('')}
+        <button class="kb-key kb-key--enter ripple-host" type="button" tabindex="-1" data-k="enter" aria-label="Enter">↵</button>
+      </div>
+      <div class="kb-row kb-row--4">
+        <button class="kb-key kb-key--mod ripple-host" type="button" tabindex="-1" data-k="sym">.com</button>
+        <button class="kb-key kb-key--space ripple-host" type="button" tabindex="-1" data-k="space">space</button>
+        <button class="kb-key kb-key--mod ripple-host" type="button" tabindex="-1" data-k="@">@</button>
+        <button class="kb-key kb-key--mod ripple-host" type="button" tabindex="-1" data-k="hide">Done</button>
+      </div>
+    </div>`;
+}
+
+function openSoftKeyboard(target) {
+  if (!target) return;
+  kbTarget = target;
+  try { target.readOnly = true; target.setAttribute('inputmode', 'none'); } catch (_) { /* ignore */ }
+  if (!kbBuilt) { kbBuilt = true; renderSoftKeyboard(); }
+  softKb.classList.add('is-open');
+  softKb.setAttribute('aria-hidden', 'false');
+  document.body.classList.add('kb-open');
+  window.setTimeout(() => {
+    try {
+      const r = target.getBoundingClientRect();
+      const kbH = softKb.getBoundingClientRect().height || 180;
+      if (r.bottom > window.innerHeight - kbH - 12) target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    } catch (_) { /* ignore */ }
+  }, 80);
+}
+
+function closeSoftKeyboard() {
+  softKb.classList.remove('is-open');
+  softKb.setAttribute('aria-hidden', 'true');
+  document.body.classList.remove('kb-open');
+  kbTarget = null;
+}
+
+function kbInsert(text) {
+  const el = kbTarget;
+  if (!el || !el.isConnected) { closeSoftKeyboard(); return; }
+  const raw = el.value || '';
+  const start = typeof el.selectionStart === 'number' ? el.selectionStart : raw.length;
+  const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : raw.length;
+  let out = raw.slice(0, start) + text + raw.slice(end);
+  const max = el.maxLength > 0 ? el.maxLength : 100000;
+  if (out.length > max) out = out.slice(0, max);
+  el.value = out;
+  const pos = Math.min(out.length, start + text.length);
+  try { el.setSelectionRange(pos, pos); } catch (_) { /* ignore */ }
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  if (kbMode === 'abc' && kbShift) { kbShift = false; renderSoftKeyboard(); }
+}
+
+function kbBackspace() {
+  const el = kbTarget;
+  if (!el || !el.isConnected) { closeSoftKeyboard(); return; }
+  const raw = el.value || '';
+  const start = typeof el.selectionStart === 'number' ? el.selectionStart : raw.length;
+  const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : raw.length;
+  if (start === end && start === 0) return;
+  const from = start === end ? start - 1 : start;
+  el.value = raw.slice(0, from) + raw.slice(end);
+  try { el.setSelectionRange(from, from); } catch (_) { /* ignore */ }
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function kbEnter() {
+  const el = kbTarget;
+  if (!el) return;
+  if (el === lpSearch) {
+    const first = launchpadGrid.querySelector('.lp-app');
+    if (first) first.click();
+    return;
+  }
+  if (el.form && typeof el.form.requestSubmit === 'function') {
+    el.form.requestSubmit();
+    return;
+  }
+  const form = el.closest('form');
+  if (form) {
+    const submit = form.querySelector('button[type="submit"], input[type="submit"]');
+    if (submit) submit.click();
+    return;
+  }
+  try { el.setSelectionRange(el.value.length, el.value.length); } catch (_) { /* ignore */ }
+}
+
+softKb.addEventListener('pointerdown', (event) => {
+  event.preventDefault();
+  const key = event.target.closest('[data-k]');
+  if (!key) return;
+  const k = key.dataset.k;
+  if (k === 'hide') { closeSoftKeyboard(); return; }
+  if (k === 'shift') { kbShift = !kbShift; renderSoftKeyboard(); return; }
+  if (k === 'mode') { kbMode = kbMode === 'abc' ? 'sym' : 'abc'; kbShift = false; renderSoftKeyboard(); return; }
+  if (k === 'back') { kbBackspace(); return; }
+  if (k === 'enter') { kbEnter(); return; }
+  if (k === 'space') { kbInsert(' '); return; }
+  if (k === 'sym') { kbInsert('.com'); return; }
+  kbInsert(kbKeyLabel(k));
+});
+
+// Route every text field through Horizon Keys instead of the system keyboard.
+document.addEventListener('focusin', (event) => {
+  const el = event.target;
+  if (!isTextTarget(el)) return;
+  if (!el.closest('#app-window, #stack-editor, #control-center, #launchpad')) return;
+  if (el === lpSearch) return;
+  openSoftKeyboard(el);
+});
+document.addEventListener('focusout', (event) => {
+  if (event.target !== kbTarget) return;
+  window.setTimeout(() => {
+    if (!kbTarget || kbTarget !== event.target) return;
+    if (document.activeElement !== kbTarget && !softKb.contains(document.activeElement)) closeSoftKeyboard();
+  }, 140);
+});
 
 let wipingLocalData = false;
 
@@ -2072,6 +3330,7 @@ function renderFramePhoto({ animate = true } = {}) {
   const layer = pfLayers[target];
   const img = pfImgs[target];
   layer.style.background = item.gradient || '';
+  layer.style.setProperty('--pf-src', `url("${new URL(String(item.src), document.baseURI).href.replace(/"/g, '%22')}")`);
   layer.style.zIndex = '2';
   if (img.getAttribute('src') !== item.src) img.src = item.src;
   img.alt = item.name || 'Photo';
@@ -2120,6 +3379,7 @@ function startPictureFrame() {
   window.clearTimeout(chromeTimer);
   chromeTimer = 0;
   dockEl.classList.remove('is-visible');
+  appDock.classList.remove('is-visible');
   window.clearTimeout(islandTimer);
   renderIsland();
   renderFramePhoto({ animate: false });
@@ -2222,7 +3482,66 @@ function tickClocks() {
   if (nightDateEl) nightDateEl.textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
   if (lpClock) lpClock.textContent = `${now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} · ${now.getHours() % 12 || 12}:${pad2(now.getMinutes())} ${now.getHours() >= 12 ? 'PM' : 'AM'}`;
   if (frameOpen()) tickFrameClock();
+  const ccDate = document.getElementById('cc-datetime');
+  if (ccDate) ccDate.textContent = ccDateLabel();
+  // Keep the live-activity pill in the island counting down each second.
+  if (!overlayOpen() && (islandEl.dataset.mode === 'live' || islandEl.dataset.mode.includes('+live'))) {
+    const live = getLiveActivity();
+    const nextSub = live ? live.sub : '';
+    if (islandLiveSub.textContent !== nextSub) renderIsland();
+  }
 }
+
+/* Real-time music visualizer bars in the Dynamic Island (Web Audio analyser). */
+const vizBars = Array.from(islandBars.querySelectorAll('i'));
+function vizTick() {
+  const st = sound.getState();
+  const active = st.playing && !st.muted && islandEl.classList.contains('is-music-playing');
+  if (active) {
+    const levels = sound.getLevels(vizBars.length);
+    vizBars.forEach((bar, i) => {
+      const wobble = 0.12 + 0.1 * Math.sin(performance.now() / 180 + i * 1.7);
+      bar.style.transform = `scaleY(${Math.max(0.1, Math.min(1, levels[i] * 1.25 + wobble)).toFixed(3)})`;
+    });
+  }
+  window.requestAnimationFrame(vizTick);
+}
+window.requestAnimationFrame(vizTick);
+
+/* ==========================================================================
+   Hold the current stack anywhere to open the Stack Switcher
+   ========================================================================== */
+let stageHold = null;
+let stageHoldFiredAt = -1e9;
+const stageEl = document.getElementById('stage');
+stageEl.addEventListener('pointerdown', (event) => {
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  if (overlayOpen() || (night && night.active && !night.awake)) return;
+  const p = { id: event.pointerId, x: event.clientX, y: event.clientY, timer: 0 };
+  p.timer = window.setTimeout(() => {
+    if (stageHold !== p) return;
+    stageHold = null;
+    stageHoldFiredAt = performance.now();
+    try { if (sensors) sensors._suppressClickUntil = performance.now() + 500; } catch (_) { /* ignore */ }
+    try { navigator.vibrate?.(10); } catch (_) { /* optional */ }
+    openManager(currentFace);
+  }, 520);
+  stageHold = p;
+});
+window.addEventListener('pointermove', (event) => {
+  if (stageHold && stageHold.id === event.pointerId && Math.hypot(event.clientX - stageHold.x, event.clientY - stageHold.y) > 10) {
+    window.clearTimeout(stageHold.timer);
+    stageHold = null;
+  }
+}, { passive: true });
+const cancelStageHold = (event) => {
+  if (stageHold && stageHold.id === event.pointerId) { window.clearTimeout(stageHold.timer); stageHold = null; }
+};
+window.addEventListener('pointerup', cancelStageHold);
+window.addEventListener('pointercancel', cancelStageHold);
+document.addEventListener('click', (event) => {
+  if (performance.now() - stageHoldFiredAt < 500) { event.preventDefault(); event.stopPropagation(); }
+}, true);
 
 /* ==========================================================================
    Global ripple state layers
@@ -2255,6 +3574,9 @@ document.addEventListener('keydown', (event) => {
   const target = event.target instanceof Element ? event.target : null;
 
   if (key === 'Escape') {
+    if (softKb.classList.contains('is-open')) { closeSoftKeyboard(); return; }
+    if (isEditorOpen()) { closeStackEditor(); return; }
+    if (isControlOpen()) { closeControlCenter(); return; }
     if (manager.addOpen) { closeAddPanel(); return; }
     if (manager.reordering) { finishReorder(); return; }
     if (musicOpen()) { closeMusic(); return; }
@@ -2284,10 +3606,16 @@ document.addEventListener('keydown', (event) => {
    Init
    ========================================================================== */
 buildMusicStatic();
-buildLaunchpad();
+applyUiPrefs();
+lpSearchIcon.innerHTML = icon('search', 16);
+buildDock();
+buildLaunchpad('');
 renderIsland();
 tickClocks();
 window.setInterval(tickClocks, 1000);
+
+// Tapping the empty stage or face (not controls) can request true fullscreen once.
+document.addEventListener('pointerdown', () => { if (state.ui.fullscreen) requestAppFullscreen(); }, { capture: true, passive: true });
 
 sensors = new SmartSensors({
   onActivity: (source) => handleUserActivity(source),

@@ -50,7 +50,7 @@ export default {
                 <div class="app-empty">
                   <span class="app-empty__icon">${icon('edit', 26)}</span>
                   <strong>No note selected</strong>
-                  <p>Tap New note to write something. Notes stay on this device.</p>
+                  <p>Notes stay on this device.</p>
                 </div>`}
             </section>
           </div>

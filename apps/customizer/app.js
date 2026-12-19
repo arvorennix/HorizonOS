@@ -1,23 +1,38 @@
 import { THEME_PRESETS, PRESET_ORDER } from '../../js/theme-engine.js';
 import { FACE_ORDER, FACE_VARIANTS, normalizeVariant } from '../../js/faces.js';
 import { icon, escapeHTML, segmented, switchRow } from '../shared.js';
+import { m3Slider, attachM3Sliders } from '../m3-slider.js';
 
 const TABS = [
-  { id: 'colors', label: 'Colors', icon: 'palette', sub: 'Palettes and mood' },
-  { id: 'display', label: 'Display', icon: 'sliders', sub: 'Faces, time, units' },
-  { id: 'night', label: 'Night', icon: 'moon', sub: 'Dimming and camera' },
+  { id: 'palettes', label: 'Palettes', icon: 'palette', sub: 'Material You colors' },
+  { id: 'appearance', label: 'Appearance', icon: 'layers', sub: 'Styles and stacks' },
+  { id: 'motion', label: 'Motion & glass', icon: 'speed', sub: 'Glass, motion, scale' },
 ];
+
+const GLASS_DEFAULT = 0.65;
+const MOTION_DEFAULT = 1;
+const SCALE_DEFAULT = 1;
 
 export default {
   id: 'customizer',
   name: 'Customizer',
-  blurb: 'Colors, faces, and how HorizonOS feels',
+  blurb: 'Colors, styles, and the feel of HorizonOS',
   accent: '#bf5af2',
   mount(root, ctx) {
     const host = ctx.host;
     const state = ctx.state;
-    let tab = 'colors';
+    let tab = 'palettes';
 
+    const uiNum = (key, fallback) => {
+      const raw = Number(state.ui && state.ui[key]);
+      return Number.isFinite(raw) ? raw : fallback;
+    };
+    const setUi = (key, value) => {
+      if (!state.ui) state.ui = {};
+      state.ui[key] = value;
+      if (typeof host.setUiPref === 'function') host.setUiPref(key, value);
+      else host.persist();
+    };
     const effectiveThemeName = () => host.themeName();
 
     const paletteCard = (id) => {
@@ -34,11 +49,11 @@ export default {
         </button>`;
     };
 
-    const colorsHTML = () => {
+    const palettesHTML = () => {
       const standard = PRESET_ORDER.filter((id) => id !== 'oled');
       return `
         <div class="cust-panel__head">
-          <div><span class="app-eyebrow">${icon('palette', 13)} Colors</span><h2>Color palette</h2><p>Pick a Material You palette. Rounded cards, glass, and icons change together.</p></div>
+          <div><span class="app-eyebrow">${icon('palette', 13)} Palettes</span><h2>Color palette</h2><p>Pick a Material You palette. Cards, glass, icons, and highlights change together.</p></div>
           <span class="cust-current-pill">${escapeHTML(effectiveThemeName())}</span>
         </div>
         <div class="cust-palettes">${standard.map(paletteCard).join('')}${paletteCard('oled')}</div>
@@ -51,99 +66,91 @@ export default {
         </div>`;
     };
 
-    const displayHTML = () => {
-      const duration = ctx.rotation ? ctx.rotation.duration : state.rotationDuration;
-      const pct = ((duration - 25) / (180 - 25)) * 100;
-      const unit = state.units?.temp === 'C' ? 'C' : 'F';
-      const faceIds = state.enabledFaces;
-      return `
-        <div class="cust-panel__head">
-          <div><span class="app-eyebrow">${icon('sliders', 13)} Display</span><h2>Faces and feel</h2><p>Set how long each face stays, switch face styles, and choose temperature units.</p></div>
-        </div>
-        <section class="cust-subcard cust-rotation">
-          <div class="cust-row cust-row--top">
-            <div class="cust-row__text"><strong>Time on each face</strong><small>25 seconds to 3 minutes · default 60 seconds</small></div>
-            <span class="cust-duration"><strong id="cust-duration-value">${duration}</strong><small>sec</small></span>
-          </div>
-          <input id="cust-duration" class="cz-slider" type="range" min="25" max="180" step="5" value="${duration}" style="--pct:${pct.toFixed(1)}%" aria-label="Seconds on each face">
-          <div class="cz-slider-scale"><span>25 sec</span><span>1 min</span><span>2 min</span><span>3 min</span></div>
-        </section>
-
-        <section class="cust-subcard">
-          <div class="cust-row">
-            <div class="cust-row__text"><strong>Temperature unit</strong><small>Used by Weather faces and the Weather app</small></div>
-            ${segmented('Temperature unit', [{ id: 'F', label: '°F' }, { id: 'C', label: '°C' }], unit, 'data-cust-unit')}
-          </div>
-        </section>
-
-        <section class="cust-faces">
-          <div class="cust-section-head">
-            <div><span class="app-eyebrow">${icon('layers', 13)} Face styles</span><h3>Each face has its own look</h3></div>
-            <button class="app-btn app-btn--tonal ripple-host" type="button" data-cust-manage>${icon('layers', 15)} Manage faces</button>
-          </div>
-          <div class="cust-face-list">
-            ${faceIds.map((id) => {
-              const def = faceIds && FACE_ORDER.includes(id) ? id : null;
-              if (!def) return '';
-              const variants = FACE_VARIANTS[id] || [];
-              const current = normalizeVariant(id, state.faceVariants?.[id]);
-              const title = id === 'home' ? 'Home' : id === 'photo' ? 'Photo Frame' : id === 'weather' ? 'Weather' : 'News';
-              return `
-                <div class="cust-face-row">
-                  <span class="cust-face-row__name"><strong>${title}</strong><small>${variants.length} style${variants.length === 1 ? '' : 's'}${state.enabledFaces.includes(id) ? '' : ' · not in rotation'}</small></span>
-                  <div class="cust-variants">
-                    ${variants.map((v) => `<button class="cust-variant ripple-host${v.id === current ? ' is-on' : ''}" type="button" data-cust-face="${id}" data-cust-variant="${v.id}" aria-pressed="${v.id === current}">${escapeHTML(v.label)}</button>`).join('')}
-                  </div>
-                </div>`;
-            }).join('')}
-          </div>
-        </section>`;
+    const typeTitle = (id) => {
+      const names = {
+        home: 'Home', photo: 'Photo Frame', weather: 'Weather', news: 'News',
+        analog: 'Analog Clock', digital: 'Digital Clock', modular: 'Modular', calendar: 'Calendar',
+        reminders: 'Reminders', notes: 'Notes', 'game-center': 'Game Center',
+      };
+      return names[id] || id.replace(/(^|-)([a-z])/g, (_, __, c) => ` ${c.toUpperCase()}`).trim();
     };
 
-    const nightHTML = () => {
-      const night = ctx.night;
-      const mode = state.night.mode;
-      const camState = night ? night.cameraState : 'idle';
-      const camText = camState === 'active'
-        ? 'Camera watches light level and motion.'
-        : camState === 'blocked'
-          ? 'Camera access is blocked. Night mode uses the schedule.'
-          : camState === 'unsupported'
-            ? 'No camera found. Night mode uses the schedule.'
-            : camState === 'requesting'
-              ? 'Waiting for camera permission…'
-              : 'Camera is not active. Night mode uses the schedule.';
-      const showEnable = camState !== 'active' && camState !== 'unsupported' && camState !== 'requesting';
-      const status = night?.active ? (night.awake ? 'Night mode on · screen brightened' : 'Night mode on') : 'Night mode off';
+    const appearanceHTML = () => {
+      const types = FACE_ORDER.filter((id) => Array.isArray(FACE_VARIANTS[id]) && FACE_VARIANTS[id].length);
+      const stacksNow = Array.isArray(state.stacks) ? state.stacks : [];
       return `
         <div class="cust-panel__head">
-          <div><span class="app-eyebrow">${icon('moon', 13)} Night</span><h2>Night mode</h2><p>The camera watches light and motion. Without camera access, the schedule below takes over.</p></div>
-          <span class="cust-current-pill">${escapeHTML(status)}</span>
+          <div><span class="app-eyebrow">${icon('layers', 13)} Appearance</span><h2>Stack styles</h2><p>Give each stack its own look. Every copy of a stack type shares this style.</p></div>
+          <button class="app-btn app-btn--tonal ripple-host" type="button" data-cust-manage>${icon('layers', 15)} Stack Switcher</button>
         </div>
-        <section class="cust-subcard">
-          <div class="cust-row cust-row--top">
-            <div class="cust-row__text"><strong>When Night mode starts</strong><small>Auto uses the camera, or the schedule if no camera is available.</small></div>
-            ${segmented('Night mode', [{ id: 'auto', label: 'Auto' }, { id: 'on', label: 'Always on' }, { id: 'off', label: 'Off' }], mode, 'data-cust-nightmode')}
-          </div>
-        </section>
-        <section class="cust-subcard">
-          <div class="cust-cam">
-            <span class="cust-cam__icon${camState === 'active' ? ' is-active' : ''}">${icon('camera', 18)}</span>
-            <div class="cust-row__text"><strong>Ambient light camera</strong><small>${escapeHTML(camText)}</small></div>
-            ${showEnable ? `<button class="app-btn app-btn--tonal ripple-host" type="button" data-cust-enable-cam>Enable camera</button>` : ''}
-          </div>
-          <div class="cust-times">
-            <label class="cust-time"><span>Night starts</span><input type="time" data-cust-time="start" value="${escapeHTML(state.night.start)}" aria-label="Night mode start time"></label>
-            <label class="cust-time"><span>Night ends</span><input type="time" data-cust-time="end" value="${escapeHTML(state.night.end)}" aria-label="Night mode end time"></label>
-          </div>
-          <p class="cust-hint">In the dark, Night mode turns the theme to OLED Night. When the camera sees motion, the screen brightens for 10 seconds, then dims again. A tap also brightens it.</p>
-        </section>`;
+        <div class="cust-face-list">
+          ${types.map((id) => {
+            const variants = FACE_VARIANTS[id] || [];
+            const copies = stacksNow.filter((s) => s.type === id);
+            const current = normalizeVariant(id, copies[0]?.variant);
+            const inUse = copies.length > 0;
+            return `
+              <div class="cust-face-row cust-style-row">
+                <span class="cust-face-row__name">
+                  <strong>${escapeHTML(typeTitle(id))}</strong>
+                  <small>${variants.length} style${variants.length === 1 ? '' : 's'}${inUse ? '' : ' · not in rotation'}</small>
+                </span>
+                <div class="cust-variants">
+                  ${variants.map((v) => `<button class="cust-variant ripple-host${v.id === current ? ' is-on' : ''}" type="button" data-cust-stack-type="${escapeHTML(id)}" data-cust-variant="${escapeHTML(v.id)}" aria-pressed="${v.id === current}">${escapeHTML(v.label)}</button>`).join('')}
+                </div>
+              </div>`;
+          }).join('')}
+        </div>`;
     };
+
+    const motionHTML = () => {
+      const glass = uiNum('glass', GLASS_DEFAULT);
+      const motion = uiNum('motion', MOTION_DEFAULT);
+      const scale = uiNum('scale', SCALE_DEFAULT) || SCALE_DEFAULT;
+      return `
+        <div class="cust-panel__head">
+          <div><span class="app-eyebrow">${icon('speed', 13)} Motion & glass</span><h2>Feel of the interface</h2><p>Shape the glass depth, the speed of animations, and the size of every control.</p></div>
+          <span class="cust-current-pill">Live preview</span>
+        </div>
+        <section class="cust-subcard cust-motion-card">
+          <div class="cust-row cust-row--top">
+            <div class="cust-row__text"><strong>Glass strength</strong><small>Depth of frosted blur behind cards, dock, and panels</small></div>
+            <span class="cust-duration"><strong data-m3s-out="glass">${Math.round(glass * 100)}%</strong></span>
+          </div>
+          ${m3Slider({ key: 'glass', value: glass, min: 0, max: 1, step: 0.05, format: 'percent', ariaLabel: 'Glass strength' })}
+          <div class="m3s-scale"><span>Clear</span><span>Balanced</span><span>Frosted</span></div>
+        </section>
+        <section class="cust-subcard cust-motion-card">
+          <div class="cust-row cust-row--top">
+            <div class="cust-row__text"><strong>Animation speed</strong><small>Pace of transitions, morphs, and app motion</small></div>
+            <span class="cust-duration"><strong data-m3s-out="motion" data-m3s-format="speed">${motion.toFixed(2)}×</strong></span>
+          </div>
+          ${m3Slider({ key: 'motion', value: motion, min: 0.5, max: 1.6, step: 0.05, format: 'speed', ariaLabel: 'Animation speed' })}
+          <div class="m3s-scale"><span>Calm</span><span>Standard</span><span>Snappy</span></div>
+        </section>
+        <section class="cust-subcard cust-motion-card">
+          <div class="cust-row cust-row--top">
+            <div class="cust-row__text"><strong>Interface scale</strong><small>Size of text, icons, spacing, and controls</small></div>
+            <span class="cust-duration"><strong data-m3s-out="scale">${Math.round(scale * 100)}%</strong></span>
+          </div>
+          ${m3Slider({ key: 'scale', value: scale, min: 0.85, max: 1.25, step: 0.05, format: 'scale', ariaLabel: 'Interface scale' })}
+          <div class="m3s-scale"><span>Compact</span><span>Default</span><span>Large</span></div>
+        </section>
+        <div class="cust-motion-preview" aria-hidden="true">
+          <span class="cust-motion-preview__orb"></span>
+          <span class="cust-motion-preview__orb"></span>
+          <span class="cust-motion-preview__orb"></span>
+          <div><strong>Material You motion</strong><small>${escapeHTML(effectiveThemeName())} · ${escapeHTML(state.theme.scheme)}</small></div>
+        </div>`;
+    };
+
+    const panelHTML = () => (tab === 'palettes' ? palettesHTML() : tab === 'appearance' ? appearanceHTML() : motionHTML());
 
     const renderPanel = () => {
       const main = root.querySelector('#cust-panel');
       if (!main) return;
-      main.innerHTML = tab === 'colors' ? colorsHTML() : tab === 'display' ? displayHTML() : nightHTML();
+      main.innerHTML = panelHTML();
+      main.scrollTop = 0;
       root.querySelectorAll('[data-cust-tab]').forEach((b) => {
         const on = b.dataset.custTab === tab;
         b.classList.toggle('is-active', on);
@@ -173,7 +180,7 @@ export default {
               </nav>
               <div class="cust-side__foot">
                 <span>${icon('shield', 13)} Local only</span>
-                <small>Colors, faces, and settings save on this device.</small>
+                <small>Colors and styles save on this device.</small>
               </div>
             </aside>
             <section class="cust-main hide-scrollbar" id="cust-panel" role="tabpanel"></section>
@@ -182,7 +189,7 @@ export default {
       renderPanel();
     };
 
-    const onClick = async (event) => {
+    const onClick = (event) => {
       const tabBtn = event.target.closest('[data-cust-tab]');
       if (tabBtn) { tab = tabBtn.dataset.custTab; renderPanel(); return; }
       const pal = event.target.closest('[data-cust-preset]');
@@ -191,51 +198,29 @@ export default {
       if (scheme) { host.setScheme(scheme.dataset.custScheme); renderPanel(); return; }
       const dyn = event.target.closest('[data-cust-dynamic]');
       if (dyn) { host.setDynamic(!state.theme.dynamic); renderPanel(); return; }
-      const unit = event.target.closest('[data-cust-unit]');
-      if (unit) { host.setUnits(unit.dataset.custUnit); renderPanel(); return; }
       const variant = event.target.closest('[data-cust-variant]');
-      if (variant) { host.setFaceVariant(variant.dataset.custFace, variant.dataset.custVariant); renderPanel(); return; }
-      if (event.target.closest('[data-cust-manage]')) { host.openManager(); return; }
-      const nightMode = event.target.closest('[data-cust-nightmode]');
-      if (nightMode) { host.setNightMode(nightMode.dataset.custNightmode); renderPanel(); return; }
-      if (event.target.closest('[data-cust-enable-cam]')) {
-        const btn = event.target.closest('[data-cust-enable-cam]');
-        btn.disabled = true;
-        await host.enableCamera();
+      if (variant) {
+        host.setFaceVariant(variant.dataset.custStackType, variant.dataset.custVariant);
         renderPanel();
-      }
-    };
-
-    const onInput = (event) => {
-      if (event.target.id !== 'cust-duration') return;
-      const val = Number(event.target.value);
-      host.setDuration(val, false);
-      event.target.style.setProperty('--pct', `${(((val - 25) / 155) * 100).toFixed(1)}%`);
-      const valueEl = root.querySelector('#cust-duration-value');
-      if (valueEl) valueEl.textContent = String(ctx.rotation.duration);
-    };
-
-    const onChange = (event) => {
-      if (event.target.id === 'cust-duration') {
-        host.setDuration(Number(event.target.value), true);
         return;
       }
-      const time = event.target.closest('[data-cust-time]');
-      if (time) {
-        host.setNightTime(time.dataset.custTime, time.value);
-      }
+      if (event.target.closest('[data-cust-manage]')) { host.openManager(); return; }
+    };
+
+    const onSlider = (key, value, phase) => {
+      if (!['glass', 'motion', 'scale'].includes(key)) return;
+      if (phase === 'input' && String(state.ui?.[key]) === String(value)) return;
+      setUi(key, value);
     };
 
     root.addEventListener('click', onClick);
-    root.addEventListener('input', onInput);
-    root.addEventListener('change', onChange);
+    const detachSliders = attachM3Sliders(root, onSlider);
     render();
     return {
       refresh: () => renderPanel(),
       destroy() {
         root.removeEventListener('click', onClick);
-        root.removeEventListener('input', onInput);
-        root.removeEventListener('change', onChange);
+        detachSliders();
       },
     };
   },
