@@ -1,17 +1,7 @@
 import {
   appbar, icon, escapeHTML, weatherIcon, weatherCondition,
-  convertTemp, aqiDescriptor, clamp,
+  convertTemp, aqiDescriptor, clamp, weatherSceneHTML, weatherSceneFor,
 } from '../shared.js';
-
-/* Local, bundled sky scenes (no remote images). */
-const BG = {
-  'clear-day': 'assets/weather/clear-day.png',
-  'clear-night': 'assets/weather/clear-night.png',
-  cloudy: 'assets/weather/cloudy.png',
-  rain: 'assets/weather/rain.png',
-  snow: 'assets/weather/snow.png',
-  storm: 'assets/weather/storm.png',
-};
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
@@ -182,10 +172,8 @@ export default {
 
     root.innerHTML = `
       <div class="app-page app-page--weather wx-app" data-weather="clear" data-fog="false" data-night="false">
-        <div class="wx-sky" aria-hidden="true">
-          <div class="wx-bg wx-bg--a is-active"><img src="${BG['clear-day']}" alt="" decoding="async" draggable="false"></div>
-          <div class="wx-bg wx-bg--b"><img alt="" decoding="async" draggable="false"></div>
-          <div class="wx-fx">${particlesHTML()}</div>
+        <div class="wx-sky" id="wx-sky" aria-hidden="true">
+          ${weatherSceneHTML('clear-day')}
           <div class="wx-scrim"></div>
         </div>
         <header class="wx-topbar">
@@ -206,7 +194,8 @@ export default {
     const topbar = root.querySelector('.wx-topbar');
     const unitBtn = root.querySelector('[data-wx-unit]');
     const refreshBtn = root.querySelector('[data-wx-refresh]');
-    const bgLayers = Array.from(root.querySelectorAll('.wx-bg'));
+    const skyEl = root.querySelector('#wx-sky');
+    const skyScene = skyEl.querySelector('.weather-scene');
 
     const ioSupported = typeof IntersectionObserver === 'function';
 
@@ -219,26 +208,13 @@ export default {
     };
     scrollEl.addEventListener('scroll', onScroll, { passive: true });
 
-    /* -------------------------------------------------------- background */
-    function applyBackground(bg) {
-      if (!BG[bg] || bg === bgKey) return;
-      bgKey = bg;
-      const next = 1 - bgFront;
-      const layer = bgLayers[next];
-      const img = layer.querySelector('img');
-      const token = ++bgToken;
-      let swapped = false;
-      const swap = () => {
-        if (swapped || token !== bgToken || destroyed) return;
-        swapped = true;
-        bgLayers[next].classList.add('is-active');
-        bgLayers[bgFront].classList.remove('is-active');
-        bgFront = next;
-      };
-      img.onload = () => window.requestAnimationFrame(swap);
-      img.onerror = () => window.requestAnimationFrame(swap);
-      img.src = BG[bg];
-      if (img.complete && img.naturalWidth) window.requestAnimationFrame(swap);
+    /* ------------------------------------- animated realistic background */
+    function applyBackground(scene) {
+      if (!scene || scene === bgKey || !skyScene) return;
+      bgKey = scene;
+      skyEl.classList.add('is-scene-switching');
+      skyScene.dataset.scene = scene;
+      window.setTimeout(() => { if (!destroyed) skyEl.classList.remove('is-scene-switching'); }, 520);
     }
 
     /* ---------------------------------------------------------- fragments */
@@ -378,13 +354,13 @@ export default {
       page.dataset.weather = sc.weather;
       page.dataset.fog = cond.kind === 'fog' ? 'true' : 'false';
       page.dataset.night = sc.night ? 'true' : 'false';
-      applyBackground(sc.bg);
+      applyBackground(weatherSceneFor(cond, cur.isDay));
 
       const today = data.today || null;
       const hourly = Array.isArray(data.hourly) ? data.hourly : [];
       const daily = Array.isArray(data.daily) ? data.daily : [];
-      const online = navigator.onLine !== false;
-      const chip = data.live ? (online ? 'Live' : 'Cached') : 'Offline sample';
+      const online = ctx.network ? ctx.network.isConnected() : (navigator.onLine !== false);
+      const chip = !ctx.network?.isWifiOn?.() ? 'Wi-Fi off' : data.live ? (online ? 'Live' : 'Cached') : 'Offline sample';
       const chipOffline = !data.live || !online;
 
       const temp = convertTemp(cur.temp, u);

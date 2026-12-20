@@ -1,4 +1,5 @@
 import { appbar, icon, escapeHTML } from '../shared.js';
+import { ARCADE_META, ARCADE_LABELS } from '../games/arcade.js';
 
 const ACHIEVEMENTS = [
   { id: 'first-win', name: 'First Win', desc: 'Win your first game', icon: 'star', hue: 45, goal: 1, value: (g) => g.stats.wins, unit: 'wins' },
@@ -8,7 +9,9 @@ const ACHIEVEMENTS = [
   { id: '2048-club', name: '2048 Club', desc: 'Reach the 2048 tile', icon: 'square', hue: 40, goal: 2048, value: (g) => g.scores.game2048Best, unit: 'points' },
   { id: 'lightning', name: 'Lightning Reflexes', desc: 'Tap in 300 ms or less', icon: 'speed', hue: 152, goal: 300, value: (g) => (g.scores.reactionBest > 0 ? g.scores.reactionBest : 0), unit: 'ms', lower: true },
   { id: 'marathon', name: 'Marathon', desc: 'Play 10 rounds across any games', icon: 'timer', hue: 190, goal: 10, value: (g) => g.stats.played, unit: 'rounds' },
-  { id: 'collector', name: 'Collector', desc: 'Play all five games once', icon: 'heart', hue: 340, goal: 5, value: (g) => ['ttt', 'memory', 'math', '2048', 'reaction'].filter((id) => g.playedGames.includes(id)).length, unit: 'games' },
+  { id: 'collector', name: 'Collector', desc: 'Play all five classic games once', icon: 'heart', hue: 340, goal: 5, value: (g) => ['ttt', 'memory', 'math', '2048', 'reaction'].filter((id) => g.playedGames.includes(id)).length, unit: 'games' },
+  { id: 'arcade-explorer', name: 'Arcade Explorer', desc: 'Try five arcade games', icon: 'store', hue: 265, goal: 5, value: (g) => ARCADE_META.filter((m) => g.playedGames.includes(m.id)).length, unit: 'games' },
+  { id: 'puzzle-pro', name: 'Puzzle Pro', desc: 'Solve a Slide Puzzle or Lights Out', icon: 'grid', hue: 172, goal: 1, value: (g) => ((Number(g.scores.puzzle) > 0 || Number(g.scores.lights) > 0) ? 1 : 0), unit: 'solve' },
 ];
 
 const GAME_NAMES = {
@@ -17,6 +20,7 @@ const GAME_NAMES = {
   math: 'Quick Math',
   '2048': '2048',
   reaction: 'Reaction Tap',
+  ...Object.fromEntries(ARCADE_META.map((m) => [m.id, m.name])),
 };
 
 const GAME_ICONS = {
@@ -25,6 +29,7 @@ const GAME_ICONS = {
   math: 'sparkle',
   '2048': 'square',
   reaction: 'speed',
+  ...Object.fromEntries(ARCADE_META.map((m) => [m.id, m.icon])),
 };
 
 function readGames(state) {
@@ -48,6 +53,7 @@ function readGames(state) {
       reactionBest: Math.max(0, Number(scores.reactionBest) || 0),
       reactionAvg: Math.max(0, Number(scores.reactionAvg) || 0),
       reactionRounds: Math.max(0, Number(scores.reactionRounds) || 0),
+      ...Object.fromEntries(ARCADE_META.map((m) => [m.id, Math.max(0, Number(scores[m.id]) || 0)])),
     },
     playedGames: Array.isArray(raw.playedGames) ? raw.playedGames : [],
     storedAchievements: Array.isArray(raw.achievements) ? raw.achievements : [],
@@ -92,6 +98,12 @@ export default {
         { id: 'math', label: 'Quick Math', value: g.scores.mathBest ? `${g.scores.mathBest} pts` : '—', sub: '45-second sprint' },
         { id: '2048', label: '2048', value: g.scores.game2048Best ? `${g.scores.game2048Best} pts` : '—', sub: 'Highest score' },
         { id: 'reaction', label: 'Reaction Tap', value: g.scores.reactionBest ? `${g.scores.reactionBest} ms` : '—', sub: g.scores.reactionAvg ? `Avg ${g.scores.reactionAvg} ms` : 'No runs' },
+        ...ARCADE_META.filter((m) => g.scores[m.id] > 0).slice(0, 10).map((m) => ({
+          id: m.id,
+          label: m.name,
+          value: `${g.scores[m.id]}${m.id === 'mines' ? 's' : ''}`,
+          sub: ARCADE_LABELS[m.id] || 'Personal best',
+        })),
       ];
 
       root.innerHTML = `

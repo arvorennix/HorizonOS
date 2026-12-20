@@ -2,7 +2,7 @@
  * faces.js
  * HorizonOS V1 — the ambient faces (Home, Photo Frame, Weather, News),
  * face variants, the Open-Meteo weather service, the news service, the
- * IndexedDB photo store, and the built-in Web Audio soundscape engine.
+ * IndexedDB photo store, and the ambient face controllers.
  */
 
 /* ==========================================================================
@@ -222,6 +222,7 @@ const ICONS = {
   return: `<path d="M9 7 4.5 11.5 9 16"/><path d="M4.5 11.5H14a5.5 5.5 0 0 1 0 11h-2"/>`,
   layers: `<path d="m12 3.8 8.5 4.4L12 12.6 3.5 8.2Z"/><path d="m3.5 12.2 8.5 4.4 8.5-4.4M3.5 16.2l8.5 4.4 8.5-4.4"/>`,
   scan: `<path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5"/><path d="M4 12h16"/>`,
+  search: `<circle cx="10.8" cy="10.8" r="6.4"/><path d="m15.5 15.5 4.3 4.3"/>`,
   heart: `<path d="M12 20.2S4 15.4 4 9.6a4.4 4.4 0 0 1 8-2.5 4.4 4.4 0 0 1 8 2.5c0 5.8-8 10.6-8 10.6Z"/>`,
   star: `<path d="m12 3.6 2.6 5.4 5.9.8-4.3 4.2 1 5.9-5.2-2.8L6.8 20l1-5.9-4.3-4.2 5.9-.8Z"/>`,
   trophy: `<path d="M7 4h10v5a5 5 0 0 1-10 0Z"/><path d="M7 6H4v1.5A3.5 3.5 0 0 0 7.5 11M17 6h3v1.5A3.5 3.5 0 0 1 16.5 11M12 14v3.5M8.5 20.5h7M10 17.5h4"/>`,
@@ -524,7 +525,8 @@ export function buildPlaceholderWeather(now = new Date()) {
 }
 
 export class WeatherService {
-  constructor({ cacheKey = WEATHER_CACHE_KEY, onUpdate = null } = {}) {
+  constructor({ cacheKey = WEATHER_CACHE_KEY, onUpdate = null, canNetwork = () => true } = {}) {
+    this.canNetwork = typeof canNetwork === 'function' ? canNetwork : () => true;
     this.cacheKey = cacheKey;
     this.listeners = new Set();
     this.onUpdate = typeof onUpdate === 'function' ? onUpdate : null;
@@ -572,6 +574,13 @@ export class WeatherService {
   async load({ force = false } = {}) {
     const cached = this._readCache();
     const now = Date.now();
+    if (!this.canNetwork() || navigator.onLine === false) {
+      if (!this.data && cached) this.data = { ...cached.data, fetchedAt: cached.fetchedAt };
+      if (!this.data) this.data = buildPlaceholderWeather();
+      this.data = { ...this.data, live: false, offline: true };
+      this._emit();
+      return this.data;
+    }
     if (!force && this.data && now - this.data.fetchedAt < WEATHER_TTL_MS) return this.data;
 
     if (!this.data && cached) {
@@ -607,6 +616,7 @@ export class WeatherService {
   }
 
   async _fetchFresh() {
+    if (!this.canNetwork() || navigator.onLine === false) throw new Error('Network disabled');
     const pos = await this._getPosition();
     const [raw, aqiRaw] = await Promise.all([
       this._fetchOpenMeteo(pos.lat, pos.lon),
@@ -722,33 +732,6 @@ const PHOTO_DB = 'horizonos-media';
 const PHOTO_STORE = 'photos';
 const MAX_UPLOAD_DIM = 1920;
 let uploadCounter = 0;
-
-const BUILTIN_ART = [
-  {
-    id: 'art-aurora',
-    name: 'Aurora Ridge',
-    src: 'assets/art/aurora.svg',
-    builtin: true,
-    takenAt: '2025-07-14T08:12:00',
-    gradient: 'linear-gradient(135deg, #071d2b 0%, #0f5a5e 38%, #4fb38a 68%, #d7c27a 100%)',
-  },
-  {
-    id: 'art-dusk',
-    name: 'Dusk Mesa',
-    src: 'assets/art/dusk.svg',
-    builtin: true,
-    takenAt: '2025-09-02T19:26:00',
-    gradient: 'linear-gradient(135deg, #2a1436 0%, #8e2f5b 42%, #e0684b 74%, #f7c27a 100%)',
-  },
-  {
-    id: 'art-coast',
-    name: 'Coastline Calm',
-    src: 'assets/art/coast.svg',
-    builtin: true,
-    takenAt: '2025-06-21T17:45:00',
-    gradient: 'linear-gradient(135deg, #0c2f4a 0%, #1f6f95 44%, #6fc2c8 76%, #f4d8b0 100%)',
-  },
-];
 
 /** Format a photo capture timestamp (number or ISO-ish string) for the Picture Frame. */
 export function formatPhotoDate(value) {
@@ -952,7 +935,8 @@ export class PhotoStore {
     this.dbName = dbName;
     this.storeName = storeName;
     this.onChange = typeof onChange === 'function' ? onChange : null;
-    this.builtins = BUILTIN_ART.map((art) => ({ ...art }));
+    // Default artwork was removed. Only photos uploaded by the user appear.
+    this.builtins = [];
     this.uploads = [];
     this.items = [...this.builtins];
     this.currentIndex = 0;
@@ -1228,451 +1212,6 @@ export function seedEvents(now = new Date()) {
 }
 
 /* ==========================================================================
-   SoundscapeEngine — built-in generative Web Audio soundscapes
-   ========================================================================== */
-const SOUNDSCAPES = [
-  {
-    id: 'drift', title: 'Weightless Drift', artist: 'Horizon Soundscapes', glyph: 'moon', duration: 168,
-    cover: 'assets/art/cover-drift.svg',
-    art: 'linear-gradient(135deg, #1b3a57 0%, #4a7f9c 48%, #dfb88a 100%)',
-    bars: ['#7ad7ff', '#8c9dff', '#f5a6d6', '#ffd27a', '#7bf0c8'],
-    padNotes: [48, 55, 59, 62, 66], oscType: 'triangle', filter: 1150, lfoRate: 0.11, sweep: true,
-    noise: { type: 'lowpass', freq: 460, gain: 0.014, swell: 0.07 },
-  },
-  {
-    id: 'rain', title: 'Rain on Glass', artist: 'Nocturne Field', glyph: 'droplet', duration: 192,
-    cover: 'assets/art/cover-rain.svg',
-    art: 'linear-gradient(135deg, #1f2d3a 0%, #4c6778 52%, #9bb1bd 100%)',
-    bars: ['#8fd3ff', '#7fa8ff', '#c7b3ff', '#9be8d8', '#d9e6f2'],
-    padNotes: [41, 48, 56, 60, 63], oscType: 'sine', filter: 900, lfoRate: 0.09, sweep: true,
-    noise: { type: 'highpass', freq: 1250, q: 0.4, gain: 0.03, swell: 0.13 },
-  },
-  {
-    id: 'ember', title: 'Ember & Cedar', artist: 'Hearthlight', glyph: 'flame', duration: 156,
-    cover: 'assets/art/cover-ember.svg',
-    art: 'linear-gradient(135deg, #371815 0%, #9a452c 52%, #eaa767 100%)',
-    bars: ['#ffb36b', '#ff8a6b', '#ffd27a', '#f59bb0', '#ffc59a'],
-    padNotes: [38, 45, 53, 60, 64], oscType: 'triangle', filter: 760, lfoRate: 0.13, sweep: false,
-    noise: { type: 'lowpass', freq: 340, gain: 0.05, swell: 0.27 },
-  },
-  {
-    id: 'tide', title: 'Slow Tide', artist: 'Aural Coast', glyph: 'wave', duration: 180,
-    cover: 'assets/art/cover-tide.svg',
-    art: 'linear-gradient(135deg, #0e3a49 0%, #2b7d8b 52%, #b4dccd 100%)',
-    bars: ['#6fe3df', '#7fb8ff', '#a4f0c4', '#ffe08a', '#9ed8ff'],
-    padNotes: [40, 47, 52, 56, 63], oscType: 'sine', filter: 920, lfoRate: 0.08, sweep: true,
-    noise: { type: 'lowpass', freq: 620, gain: 0.045, swell: 0.085 },
-  },
-];
-
-function formatMediaTime(seconds) {
-  const s = Math.max(0, Math.floor(seconds));
-  return `${Math.floor(s / 60)}:${pad2(s % 60)}`;
-}
-
-export class SoundscapeEngine {
-  constructor({ onUpdate = null } = {}) {
-    this.tracks = SOUNDSCAPES;
-    this.index = 0;
-    this.playing = false;
-    this.position = 0;
-    this.basePos = 0;
-    this.baseTs = 0;
-    this.ctx = null;
-    this.master = null;
-    this.analyser = null;
-    this._levels = null;
-    this.trackInput = null;
-    this.trackNodes = [];
-    this._noise = null;
-    this._ticker = 0;
-    this.muted = false;
-    this.volume = 0.9;
-    this.onTick = null;
-    this.onUpdate = typeof onUpdate === 'function' ? onUpdate : null;
-    this.listeners = new Set();
-    this._setupMediaSession();
-  }
-
-  /** Real output levels (0..1) from the live audio graph. Returns zeros while paused. */
-  getLevels(count = 5) {
-    const out = new Array(count).fill(0);
-    if (!this.playing || this.muted || !this.analyser || !this._levels) return out;
-    try {
-      this.analyser.getByteFrequencyData(this._levels);
-      const n = this._levels.length;
-      for (let i = 0; i < count; i++) {
-        const a = Math.floor((i / count) * n * 0.72);
-        const b = Math.max(a + 1, Math.floor(((i + 1) / count) * n * 0.72));
-        let sum = 0;
-        for (let k = a; k < b; k++) sum += this._levels[k];
-        const avg = sum / Math.max(1, b - a) / 255;
-        out[i] = Math.min(1, Math.max(0, avg * 1.35));
-      }
-    } catch (_) { /* analyser not ready */ }
-    return out;
-  }
-
-  subscribe(fn) {
-    this.listeners.add(fn);
-    try { fn(this.getState()); } catch (err) { console.error(err); }
-    return () => this.listeners.delete(fn);
-  }
-
-  getState() {
-    const track = this.tracks[this.index];
-    const live = this.playing
-      ? Math.min(track.duration, this.basePos + (performance.now() - this.baseTs) / 1000)
-      : this.position;
-    const pos = clampNum(live, 0, track.duration);
-    return {
-      index: this.index,
-      track,
-      playing: this.playing,
-      muted: this.muted,
-      position: pos,
-      duration: track.duration,
-      ratio: track.duration ? pos / track.duration : 0,
-    };
-  }
-
-  /* ----------------------------------------------------------- audio graph */
-
-  ensureContext() {
-    if (this.ctx) return this.ctx;
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return null;
-    try {
-      this.ctx = new AC();
-      this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : this.volume;
-      this.analyser = this.ctx.createAnalyser();
-      this.analyser.fftSize = 128;
-      this.analyser.smoothingTimeConstant = 0.78;
-      this.master.connect(this.analyser);
-      this.analyser.connect(this.ctx.destination);
-      this._levels = new Uint8Array(this.analyser.frequencyBinCount);
-    } catch (err) {
-      console.warn('[audio] Web Audio unavailable.', err);
-      this.ctx = null;
-      this.master = null;
-      return null;
-    }
-    return this.ctx;
-  }
-
-  /** Call from a user gesture so later timer chimes are allowed to sound. */
-  prime() {
-    const ctx = this.ensureContext();
-    if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
-    return ctx;
-  }
-
-  _noiseBuffer(ctx) {
-    if (this._noise) return this._noise;
-    const length = Math.floor(ctx.sampleRate * 2.5);
-    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    let last = 0;
-    for (let i = 0; i < length; i++) {
-      const white = Math.random() * 2 - 1;
-      last = 0.97 * last + 0.03 * white;
-      data[i] = white * 0.7 + last * 2.2;
-    }
-    this._noise = buffer;
-    return buffer;
-  }
-
-  _buildNodes(ctx, track) {
-    const t = ctx.currentTime;
-    const out = ctx.createGain();
-    out.gain.value = 0.0001;
-    out.connect(this.master);
-    const nodes = [];
-
-    // Warm evolving pad.
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = track.filter;
-    filter.Q.value = 0.6;
-    filter.connect(out);
-    const padGain = ctx.createGain();
-    padGain.gain.value = 0.07;
-    padGain.connect(filter);
-    const noteCount = track.padNotes.length;
-    track.padNotes.forEach((midi, i) => {
-      const freq = 440 * Math.pow(2, (midi - 69) / 12);
-      for (let d = 0; d < 2; d++) {
-        const osc = ctx.createOscillator();
-        osc.type = track.oscType === 'sine' ? 'sine' : (i % 2 ? 'sine' : 'triangle');
-        osc.frequency.value = freq;
-        osc.detune.value = (d === 0 ? -1 : 1) * (4 + i * 1.3);
-        const voiceGain = ctx.createGain();
-        voiceGain.gain.value = 0.5 / noteCount;
-        osc.connect(voiceGain);
-        voiceGain.connect(padGain);
-        const lfo = ctx.createOscillator();
-        lfo.frequency.value = track.lfoRate + i * 0.014 + d * 0.006;
-        const lfoGain = ctx.createGain();
-        lfoGain.gain.value = 0.2 / noteCount;
-        lfo.connect(lfoGain);
-        lfoGain.connect(voiceGain.gain);
-        osc.start(t);
-        lfo.start(t);
-        nodes.push(osc, lfo, voiceGain, lfoGain);
-      }
-    });
-    nodes.push(filter, padGain);
-
-    if (track.sweep) {
-      const lfo = ctx.createOscillator();
-      lfo.frequency.value = 0.045;
-      const lg = ctx.createGain();
-      lg.gain.value = track.filter * 0.32;
-      lfo.connect(lg);
-      lg.connect(filter.frequency);
-      lfo.start(t);
-      nodes.push(lfo, lg);
-    }
-
-    // Textural noise bed (rain, fire, surf, air).
-    if (track.noise) {
-      const src = ctx.createBufferSource();
-      src.buffer = this._noiseBuffer(ctx);
-      src.loop = true;
-      const nf = ctx.createBiquadFilter();
-      nf.type = track.noise.type;
-      nf.frequency.value = track.noise.freq;
-      nf.Q.value = track.noise.q ?? 0.5;
-      const ng = ctx.createGain();
-      ng.gain.value = track.noise.gain;
-      src.connect(nf);
-      nf.connect(ng);
-      ng.connect(out);
-      if (track.noise.swell) {
-        const lfo = ctx.createOscillator();
-        lfo.frequency.value = track.noise.swell;
-        const lg = ctx.createGain();
-        lg.gain.value = track.noise.gain * 0.7;
-        lfo.connect(lg);
-        lg.connect(ng.gain);
-        lfo.start(t);
-        nodes.push(lfo, lg);
-      }
-      src.start(t);
-      nodes.push(src, nf, ng);
-    }
-
-    out.gain.setValueAtTime(0.0001, t);
-    out.gain.exponentialRampToValueAtTime(1, t + 0.6);
-    this.trackInput = out;
-    this.trackNodes = nodes;
-  }
-
-  _teardownNodes(fade = 0.25) {
-    const input = this.trackInput;
-    const nodes = this.trackNodes;
-    this.trackInput = null;
-    this.trackNodes = [];
-    if (!input) return;
-    const ctx = this.ctx;
-    try {
-      if (ctx) {
-        const t = ctx.currentTime;
-        input.gain.cancelScheduledValues(t);
-        input.gain.setValueAtTime(Math.max(0.0001, input.gain.value), t);
-        input.gain.linearRampToValueAtTime(0.0001, t + fade);
-      }
-    } catch (_) { /* ignore */ }
-    window.setTimeout(() => {
-      nodes.forEach((node) => {
-        try { if (typeof node.stop === 'function') node.stop(); } catch (_) { /* already stopped */ }
-        try { node.disconnect(); } catch (_) { /* ignore */ }
-      });
-      try { input.disconnect(); } catch (_) { /* ignore */ }
-    }, Math.round(fade * 1000) + 90);
-  }
-
-  /* -------------------------------------------------------------- controls */
-
-  play() {
-    if (this.playing) return;
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-    if (this.position >= this.tracks[this.index].duration - 0.1) this.position = 0;
-    this._teardownNodes(0.05);
-    this._buildNodes(ctx, this.tracks[this.index]);
-    this.basePos = this.position;
-    this.baseTs = performance.now();
-    this.playing = true;
-    this._startTicker();
-    this._emit();
-  }
-
-  pause() {
-    if (!this.playing) return;
-    const st = this.getState();
-    this.position = st.position >= st.duration ? 0 : st.position;
-    this.playing = false;
-    this._stopTicker();
-    this._teardownNodes(0.25);
-    this._emit();
-  }
-
-  toggle() {
-    if (this.playing) this.pause();
-    else this.play();
-  }
-
-  setMuted(flag) {
-    this.muted = !!flag;
-    if (this.master && this.ctx) {
-      try {
-        const t = this.ctx.currentTime;
-        this.master.gain.cancelScheduledValues(t);
-        this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, t, 0.03);
-      } catch (_) { /* ignore */ }
-    }
-    this._emit();
-  }
-
-  select(index, { autoplay = this.playing } = {}) {
-    const len = this.tracks.length;
-    const next = ((Math.round(index) % len) + len) % len;
-    this._teardownNodes(autoplay ? 0.18 : 0.05);
-    this.index = next;
-    this.position = 0;
-    this.basePos = 0;
-    this.baseTs = performance.now();
-    if (autoplay) {
-      const ctx = this.ensureContext();
-      if (ctx) {
-        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-        this._buildNodes(ctx, this.tracks[next]);
-        this.playing = true;
-        this._startTicker();
-      } else {
-        this.playing = false;
-      }
-    } else {
-      this.playing = false;
-      this._stopTicker();
-    }
-    this._emit();
-  }
-
-  next() {
-    this.select(this.index + 1, { autoplay: this.playing });
-  }
-
-  prev() {
-    this.select(this.index - 1, { autoplay: this.playing });
-  }
-
-  seek(ratio) {
-    const track = this.tracks[this.index];
-    const pos = clampNum(Number(ratio) || 0, 0, 1) * track.duration;
-    this.position = pos;
-    if (this.playing) {
-      this.basePos = pos;
-      this.baseTs = performance.now();
-    }
-    this._emit();
-  }
-
-  /** Three-note bell used when a quick timer finishes. */
-  chime() {
-    const ctx = this.prime();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    [880, 1108.73, 1318.51].forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      const g = ctx.createGain();
-      const start = now + i * 0.13;
-      g.gain.setValueAtTime(0.0001, start);
-      g.gain.exponentialRampToValueAtTime(0.2, start + 0.025);
-      g.gain.exponentialRampToValueAtTime(0.0001, start + 1.05);
-      osc.connect(g);
-      g.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 1.1);
-    });
-  }
-
-  destroy() {
-    this._stopTicker();
-    this.playing = false;
-    this._teardownNodes(0.02);
-          try { if (this.ctx) this.ctx.close(); } catch (_) { /* ignore */ }
-    this.ctx = null;
-    this.analyser = null;
-    this._levels = null;
-  }
-
-  _startTicker() {
-    this._stopTicker();
-    this._ticker = window.setInterval(() => this._tick(), 200);
-  }
-
-  _stopTicker() {
-    if (this._ticker) {
-      window.clearInterval(this._ticker);
-      this._ticker = 0;
-    }
-  }
-
-  _tick() {
-    if (!this.playing) return;
-    const st = this.getState();
-    if (typeof this.onTick === 'function') {
-      try { this.onTick(st); } catch (err) { console.error(err); }
-    }
-    if (st.position >= st.duration - 0.05) {
-      this.select(this.index + 1, { autoplay: true });
-    }
-  }
-
-  _emit() {
-    const st = this.getState();
-    if (this.onUpdate) {
-      try { this.onUpdate(st); } catch (err) { console.error(err); }
-    }
-    for (const fn of this.listeners) {
-      try { fn(st); } catch (err) { console.error(err); }
-    }
-    this._syncMediaSession(st);
-  }
-
-  _setupMediaSession() {
-    if (!('mediaSession' in navigator)) return;
-    try {
-      const ms = navigator.mediaSession;
-      ms.setActionHandler('play', () => this.play());
-      ms.setActionHandler('pause', () => this.pause());
-      ms.setActionHandler('nexttrack', () => this.next());
-      ms.setActionHandler('previoustrack', () => this.prev());
-    } catch (_) { /* optional API */ }
-  }
-
-  _syncMediaSession(st) {
-    if (!('mediaSession' in navigator)) return;
-    try {
-      if ('MediaMetadata' in window) {
-        navigator.mediaSession.metadata = new window.MediaMetadata({
-          title: st.track.title,
-          artist: st.track.artist,
-          album: 'HorizonOS Soundscapes',
-        });
-      }
-      navigator.mediaSession.playbackState = st.playing ? 'playing' : 'paused';
-    } catch (_) { /* optional API */ }
-  }
-}
-
-/* ==========================================================================
    1. Ambient Home face — clock, quick tiles and live status pills
    ========================================================================== */
 function createHomeFace(ctx = {}) {
@@ -1692,7 +1231,7 @@ function createHomeFace(ctx = {}) {
           </div>
           <div class="sf-home__tiles">
             <button class="sf-home-tile" type="button" data-act="frame"><span>${icon('photo', 18)}</span><b>Picture Frame</b><small data-pcount>Photos</small></button>
-            <button class="sf-home-tile" type="button" data-act="music"><span>${icon('music', 18)}</span><b>Music</b><small data-music>Soundscapes</small></button>
+            <button class="sf-home-tile" type="button" data-act="music"><span>${icon('music', 18)}</span><b>Music</b><small data-music>Music</small></button>
             <button class="sf-home-tile" type="button" data-act="weather"><span>${icon('cloud', 18)}</span><b>Weather</b><small data-weather>Forecast</small></button>
             <button class="sf-home-tile" type="button" data-act="alarms"><span>${icon('alarm', 18)}</span><b>Alarms</b><small data-alarms>Clock</small></button>
           </div>
@@ -1760,8 +1299,8 @@ function createHomeFace(ctx = {}) {
         refs.weather.textContent = `${convertTemp(cur.temp, u)}°${u}`;
       }
     }
-    const musicPlaying = ctx.sound?.state?.playing;
-    if (refs.music) refs.music.textContent = musicPlaying ? (ctx.sound.state.track?.title || 'Playing') : 'Soundscapes';
+    const musicState = ctx.sound?.getState ? ctx.sound.getState() : null;
+    if (refs.music) refs.music.textContent = musicState?.playing ? (musicState.track?.title || 'Playing') : 'Nothing playing';
   };
 
   el.addEventListener('click', (e) => {
@@ -1802,6 +1341,11 @@ function createPhotoFace(ctx) {
       <div class="photo-layer" data-layer="1"><img alt="" draggable="false" decoding="async"></div>
       <div class="photo-scrim" aria-hidden="true"></div>
     </div>
+    <div class="photo-empty" data-photo-empty>
+      <span class="photo-empty__icon">${icon('photo', 34, 1.7)}</span>
+      <strong>No photos yet</strong>
+      <small>Add your own photos in the Photos app to fill this stack.</small>
+    </div>
     <div class="photo-overlay">
       <div class="photo-clock-stack" role="timer" aria-label="Local time">
         <span class="photo-clock-line photo-clock-line--hours" data-hours>10</span>
@@ -1837,7 +1381,14 @@ function createPhotoFace(ctx) {
 
   function showPhoto(snap, { animate = true } = {}) {
     const item = snap.current;
-    if (!item) return;
+    if (!item) {
+      el.classList.toggle('is-empty', true);
+      layers.forEach((l) => l.classList.remove('is-current'));
+      currentId = null;
+      currentSrc = null;
+      return;
+    }
+    el.classList.remove('is-empty');
     const same = currentId === item.id && currentSrc === item.src;
     if (same) return;
     const initial = currentId === null;
@@ -1884,6 +1435,11 @@ function createPhotoFace(ctx) {
     showPhoto(snap, { animate: meta?.reason !== 'init' && meta?.reason !== 'hydrate' });
   });
   const clockTimer = window.setInterval(() => tickClock(false), 1000);
+
+  el.addEventListener('click', (e) => {
+    e.stopPropagation();
+    ctx.host?.openApp?.('photos');
+  });
 
   return {
     id: 'photo',
@@ -2038,6 +1594,11 @@ function createWeatherFace(ctx) {
     hourlyMeta: q('[data-hourly-meta]'),
   };
   let active = false;
+  el.addEventListener('click', (e) => {
+    if (!active) return;
+    e.stopPropagation();
+    ctx.host?.openApp?.('weather');
+  });
   let latestData = ctx.weather.data || null;
   const getUnit = () => (ctx.state?.units?.temp === 'C' ? 'C' : 'F');
 
@@ -2108,7 +1669,7 @@ function createWeatherFace(ctx) {
     refs.scene.dataset.scene = weatherSceneFor(cond, cur.isDay);
     refs.place.textContent = data.location?.name || 'Current location';
     refs.updated.textContent = data.live ? `${formatUpdatedLabel(data.updatedAt)} · Open-Meteo` : 'Offline sample · live data unavailable';
-    const online = navigator.onLine !== false;
+    const online = ctx.network ? ctx.network.isConnected() : (navigator.onLine !== false);
     refs.live.textContent = data.live ? (online ? 'Live' : 'Cached') : 'Offline';
     refs.live.classList.toggle('is-offline', !data.live || !online);
     refs.condIcon.innerHTML = weatherIcon(cond.kind);
@@ -2267,7 +1828,9 @@ async function fetchJsonWithTimeout(url, ms = 8000) {
 }
 
 export class NewsService {
-  constructor({ cacheKey = NEWS_CACHE_KEY } = {}) {
+  constructor({ cacheKey = NEWS_CACHE_KEY, canNetwork = () => true, source = '' } = {}) {
+    this.canNetwork = typeof canNetwork === 'function' ? canNetwork : () => true;
+    this.source = source;
     this.cacheKey = cacheKey;
     this.listeners = new Set();
     this.data = null;
@@ -2309,6 +1872,12 @@ export class NewsService {
   async load({ force = false } = {}) {
     const cached = this._readCache();
     const now = Date.now();
+    if (!this.canNetwork() || navigator.onLine === false) {
+      if (!this.data && cached) this.data = { ...cached.data, fetchedAt: cached.fetchedAt };
+      if (!this.data) this.data = buildSampleNews();
+      this._emit();
+      return this.data;
+    }
     if (!force && this.data && now - this.data.fetchedAt < NEWS_TTL_MS) return this.data;
     if (!this.data && cached) {
       this.data = { ...cached.data, fetchedAt: cached.fetchedAt };
@@ -2342,12 +1911,16 @@ export class NewsService {
 
   async _fetchFresh() {
     const fetchedAt = Date.now();
-    try {
-      const raw = await fetchJsonWithTimeout(NEWS_PRIMARY_URL, 8000);
-      const items = normalizeRss2Json(raw);
-      if (items.length >= 3) return { items, source: 'BBC News', live: true, fetchedAt };
-    } catch (err) {
-      console.warn('[news] Primary feed failed.', err);
+    if (!this.canNetwork() || navigator.onLine === false) throw new Error('Network disabled');
+    const feeds = this.source === 'world'
+      ? [['BBC World', 'https://feeds.bbci.co.uk/news/world/rss.xml'], ['NPR World', 'https://feeds.npr.org/1004/rss.xml']]
+      : [['BBC News', 'https://feeds.bbci.co.uk/news/rss.xml'], ['NPR News', 'https://feeds.npr.org/1001/rss.xml']];
+    for (const [label, url] of feeds) {
+      try {
+        const raw = await fetchJsonWithTimeout(`https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(url)}&count=12`, 7000);
+        const items = normalizeRss2Json(raw);
+        if (items.length >= 3) return { items, source: raw.feed?.title || label, live: true, fetchedAt };
+      } catch (err) { console.warn('[news] Feed failed:', label, err); }
     }
     try {
       const raw = await fetchJsonWithTimeout(NEWS_FALLBACK_URL, 8000);
@@ -2511,8 +2084,8 @@ function createNewsFace(ctx) {
     stories = (data.items || []).slice(0, limit);
     if (stories.length === 0) stories = buildSampleNews().items.slice(0, limit);
     if (activeIndex >= stories.length) activeIndex = 0;
-    const online = navigator.onLine !== false;
-    refs.source.textContent = data.live ? `${data.source || 'Live news'} · ${online ? 'Live' : 'Cached'}` : 'Offline';
+    const online = ctx.network ? ctx.network.isConnected() : (navigator.onLine !== false);
+    refs.source.textContent = data.live ? `${data.source || 'Live news'} · ${online ? 'Live' : 'Cached'}` : (online ? 'Offline sample' : 'Offline · Wi-Fi off');
     refs.source.classList.toggle('is-offline', !data.live || !online);
     renderHero();
     renderList();
@@ -2538,6 +2111,8 @@ function createNewsFace(ctx) {
     if (!row) return;
     const idx = Number(row.dataset.newsIndex);
     if (!Number.isFinite(idx) || idx < 0 || idx >= stories.length) return;
+    // First tap selects the story; tapping the selected story opens News.
+    if (idx === activeIndex) { e.stopPropagation(); ctx.host?.openApp?.('news'); return; }
     activeIndex = idx;
     renderHero();
     restartCycle();
@@ -2571,6 +2146,7 @@ function createNewsFace(ctx) {
       stories = [];
       renderAll();
     },
+    refresh() { renderAll(); },
     destroy() {
       window.clearInterval(cycleTimer);
       window.clearInterval(clockTimer);
@@ -2742,6 +2318,15 @@ function createDataFace(type, ctx) {
   };
 
   render();
+  // Tapping a live stack opens the app that owns that data.
+  const stackAppMap = { analog: 'clock', digital: 'clock', modular: 'clock', calendar: 'calendar', reminders: 'reminders', notes: 'notes', 'game-center': 'game-center' };
+  el.addEventListener('click', (e) => {
+    if (!active) return;
+    e.stopPropagation();
+    const appId = stackAppMap[type];
+    if (appId === 'clock') ctx.host?.openClock?.('clock');
+    else if (appId) ctx.host?.openApp?.(appId);
+  });
   const timer = window.setInterval(() => {
     if (!active) return;
     if (type === 'analog') updateAnalog();
@@ -2784,4 +2369,3 @@ export function mountFace(id, ctx = {}) {
   }
 }
 
-export { SOUNDSCAPES };

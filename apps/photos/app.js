@@ -24,6 +24,12 @@ export default {
             <input id="photos-file" type="file" accept="image/*" multiple hidden>`)}
           <div class="app-body photos-body hide-scrollbar">
             <div class="photos-grid">
+              ${!items.length ? `<div class="photos-empty">
+                <span class="photos-empty__icon">${icon('photo', 30, 1.7)}</span>
+                <strong>No photos yet</strong>
+                <p>Default photos were removed. Tap Upload to add your own pictures from this device. They stay saved here and work in the Photo stack and Picture Frame.</p>
+                <button class="app-btn app-btn--filled ripple-host" type="button" data-photos-upload>${icon('upload', 16)} Add photos</button>
+              </div>` : ''}
               ${items.map((it) => `
                 <button class="photos-tile${it.id === currentId ? ' is-current' : ''}" type="button" data-photo-open="${escapeHTML(it.id)}" aria-label="Open ${escapeHTML(it.name)}" style="--tile-art:${it.gradient || 'linear-gradient(135deg,#1e2a33,#435b6a)'}">
                   <img src="${escapeHTML(it.src)}" alt="" loading="lazy" decoding="async">

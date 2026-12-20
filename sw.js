@@ -1,6 +1,6 @@
 /* HorizonOS V1 — offline cache-first Service Worker */
-const CACHE_NAME = 'horizon-os-shell-v12';
-const DATA_CACHE = 'horizon-os-data-v10';
+const CACHE_NAME = 'horizon-os-shell-v16';
+const DATA_CACHE = 'horizon-os-data-v11';
 
 const APP_SHELL = [
   './',
@@ -14,17 +14,18 @@ const APP_SHELL = [
   './css/weather.css',
   './css/news.css',
   './css/games.css',
-  './css/devkit.css',
   './css/clock.css',
   './css/tips.css',
-  './css/widget-board.css',
   './css/settings.css',
+  './css/polish.css',
   './js/theme-engine.js',
   './js/rotation-engine.js',
   './js/faces.js',
   './js/sensors.js',
   './js/sound-fx.js',
   './js/dictionary.js',
+  './js/music-engine.js',
+  './js/network.js',
   './js/app.js',
   './apps/shared.js',
   './apps/registry.js',
@@ -34,9 +35,9 @@ const APP_SHELL = [
   './apps/camera/app.js',
   './apps/clock/app.js',
   './apps/customizer/app.js',
-  './apps/dev-kit/app.js',
   './apps/game-center/app.js',
   './apps/games/app.js',
+  './apps/games/arcade.js',
   './apps/home/app.js',
   './apps/music/app.js',
   './apps/news/app.js',
@@ -44,18 +45,15 @@ const APP_SHELL = [
   './apps/photos/app.js',
   './apps/picture-frame/app.js',
   './apps/reminders/app.js',
-  './apps/return/app.js',
   './apps/settings/app.js',
   './apps/tips/app.js',
   './apps/weather/app.js',
-  './apps/widget-board/app.js',
   './apps/icons/app-store.png',
   './apps/icons/launchpad.png',
   './apps/icons/calendar.png',
   './apps/icons/camera.png',
   './apps/icons/clock.png',
   './apps/icons/customizer.png',
-  './apps/icons/dev-kit.png',
   './apps/icons/game-center.png',
   './apps/icons/games.png',
   './apps/icons/home.png',
@@ -69,14 +67,6 @@ const APP_SHELL = [
   './apps/icons/settings.png',
   './apps/icons/tips.png',
   './apps/icons/weather.png',
-  './apps/icons/widget-board.png',
-  './assets/art/aurora.svg',
-  './assets/art/dusk.svg',
-  './assets/art/coast.svg',
-  './assets/art/cover-drift.svg',
-  './assets/art/cover-rain.svg',
-  './assets/art/cover-ember.svg',
-  './assets/art/cover-tide.svg',
   './assets/weather/clear-day.png',
   './assets/weather/clear-night.png',
   './assets/weather/cloudy.png',
@@ -104,7 +94,8 @@ const APP_SHELL = [
   './sounds/Ringtones/Wonder.wav',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './icons/icon-maskable-512.png'
+  './icons/icon-maskable-512.png',
+  './icons/update.png'
 ];
 
 const DATA_HOSTS = new Set([

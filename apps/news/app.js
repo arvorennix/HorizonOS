@@ -23,6 +23,23 @@ const TABS = [
   { id: 'business', label: 'Business', icon: 'store', rss: 'https://feeds.bbci.co.uk/news/business/rss.xml', source: 'BBC Business' },
 ];
 
+const SOURCE_KEY = 'horizonos-news-source';
+const SOURCES = [
+  { id: 'all', label: 'All', icon: 'globe' },
+  { id: 'bbc', label: 'BBC', icon: 'news' },
+  { id: 'npr', label: 'NPR', icon: 'broadcast' },
+  { id: 'aljazeera', label: 'Al Jazeera', icon: 'globe' },
+  { id: 'guardian', label: 'Guardian', icon: 'news' },
+  { id: 'reuters', label: 'Reuters', icon: 'globe' },
+];
+const TOPIC_QUERY = { top: 'top stories', world: 'world news', tech: 'technology', science: 'science', sport: 'sports', business: 'business' };
+const GOOGLE_SITES = { npr: 'npr.org', aljazeera: 'aljazeera.com', guardian: 'theguardian.com', reuters: 'reuters.com' };
+const SOURCE_LABEL = { bbc: 'BBC', npr: 'NPR', aljazeera: 'Al Jazeera', guardian: 'The Guardian', reuters: 'Reuters' };
+
+function googleNewsUrl(query) {
+  return `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`;
+}
+
 const articleCache = new Map();
 
 const tabById = (id) => TABS.find((t) => t.id === id) || TABS[0];
@@ -347,6 +364,9 @@ export default {
     let savedTab = 'top';
     try { savedTab = localStorage.getItem(TAB_KEY) || 'top'; } catch (_) { savedTab = 'top'; }
     let activeTab = TABS.some((t) => t.id === savedTab) ? savedTab : 'top';
+    let savedSource = 'all';
+    try { savedSource = localStorage.getItem(SOURCE_KEY) || 'all'; } catch (_) { savedSource = 'all'; }
+    let activeSource = SOURCES.some((s) => s.id === savedSource) ? savedSource : 'all';
     const feedScroll = {};
     const activeFetches = {};
     const readSet = loadReadSet();
@@ -376,6 +396,9 @@ export default {
       if (!data || !Array.isArray(data.items) || !data.items.length) return;
       const fetchedAt = Number(data.fetchedAt) || Date.now();
       const f = feeds.top;
+      // The app's own multi-broadcaster fetch is authoritative; the ambient
+      // service only seeds an empty feed when the app has nothing yet.
+      if (activeSource !== 'bbc' && (f.loading || f.items.length)) return;
       if (f.fetchedAt && f.fetchedAt > fetchedAt) return;
       const items = data.items.map((it, i) => ({
         id: it.id || `svc-${i}`,
@@ -400,6 +423,23 @@ export default {
 
     /* ---------------------------------------------------------------- fetch */
 
+    function candidatesFor(tab) {
+      const topic = TOPIC_QUERY[tab.id] || 'news';
+      const list = [];
+      const add = (rss, source, google = false, key = '') => list.push({ rss, source, google, key });
+      if (tab.id === 'local') {
+        const city = cityFromWeather();
+        if (city) add(googleNewsUrl(`${city} news`), `Near ${city}`, true, 'local');
+        return list;
+      }
+      const wants = activeSource === 'all' ? ['bbc', 'npr', 'aljazeera', 'guardian'] : [activeSource];
+      wants.forEach((id) => {
+        if (id === 'bbc') add(tab.rss, tab.source, false, 'bbc');
+        else if (GOOGLE_SITES[id]) add(googleNewsUrl(`site:${GOOGLE_SITES[id]} ${topic} when:2d`), SOURCE_LABEL[id], true, id);
+      });
+      return list;
+    }
+
     async function fetchTab(tabId, { force = false } = {}) {
       const tab = tabById(tabId);
       const feed = feeds[tabId];
@@ -411,42 +451,76 @@ export default {
       const controller = new AbortController();
       activeFetches[tabId] = { seq, controller };
 
+      // Wi-Fi off or browser offline: never fetch, show cached stories instead.
+      const connected = ctx.network ? ctx.network.isConnected() : (navigator.onLine !== false);
+      if (!connected) {
+        feed.loading = false;
+        feed.live = false;
+        feed.offline = true;
+        feed.error = 'offline';
+        if (ready && activeTab === tabId) render();
+        return;
+      }
+
       feed.loading = true;
       feed.error = '';
       if (ready && activeTab === tabId) render();
 
       try {
-        let rss = tab.rss;
-        let source = tab.source;
-        let google = false;
+        let items = [];
+        let source = activeSource === 'all' ? 'All broadcasters' : (SOURCE_LABEL[activeSource] || tab.source);
         let fallbackTop = false;
+        let used = [];
 
-        if (tab.id === 'local') {
-          const city = cityFromWeather();
-          if (city) {
-            localCity = city;
-            rss = `https://news.google.com/rss/search?q=${encodeURIComponent(`${city} news`)}&hl=en-US&gl=US&ceid=US:en`;
-            source = `Near ${city}`;
-            google = true;
-          } else {
-            rss = tabById('top').rss;
+        if (tab.id === 'local' && !cityFromWeather()) {
+          const topCands = candidatesFor(tabById('top'));
+          const first = topCands[0];
+          if (first) {
+            const raw = await fetchJson(`https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(first.rss)}&count=${MAX_ITEMS}`, 9000, controller.signal);
+            items = normalizeRss(raw, tab, { source: 'Top stories' });
             source = 'Top stories';
             fallbackTop = true;
           }
-        }
-
-        const url = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rss)}&count=${MAX_ITEMS}`;
-        const raw = await fetchJson(url, 9000, controller.signal);
-        let items = normalizeRss(raw, tab, { source, google });
-        if (tab.id === 'local' && cityFromWeather() && items.length < 2) {
-          // Google News search returned nothing usable: fall back to top stories, labelled clearly.
-          const rawTop = await fetchJson(`https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(tabById('top').rss)}&count=${MAX_ITEMS}`, 9000, controller.signal);
-          items = normalizeRss(rawTop, tab, { source: 'Top stories' });
-          fallbackTop = true;
-          source = 'Top stories';
+        } else {
+          const cands = candidatesFor(tab);
+          const results = await Promise.allSettled(cands.map(async (cand) => {
+            const url = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(cand.rss)}&count=${activeSource === 'all' ? 8 : MAX_ITEMS}`;
+            const raw = await fetchJson(url, 8500, controller.signal);
+            const list = normalizeRss(raw, tab, { source: cand.source, google: cand.google });
+            return { list, source: cand.source, key: cand.key };
+          }));
+          const groups = results.filter((r) => r.status === 'fulfilled' && r.value.list.length).map((r) => r.value);
+          const seen = new Set();
+          groups.forEach((g) => {
+            used.push(g.source);
+            g.list.forEach((it) => {
+              const k = it.title.toLowerCase().slice(0, 80);
+              if (seen.has(k)) return;
+              seen.add(k);
+              items.push({ ...it, provider: g.key });
+            });
+          });
+          items.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
+          items = items.slice(0, MAX_ITEMS);
+          if (tab.id === 'local' && items.length < 2) {
+            const topCand = candidatesFor(tabById('top'))[0];
+            if (topCand) {
+              const rawTop = await fetchJson(`https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(topCand.rss)}&count=${MAX_ITEMS}`, 9000, controller.signal);
+              items = normalizeRss(rawTop, tab, { source: 'Top stories' });
+              fallbackTop = true;
+              source = 'Top stories';
+              used = [];
+            }
+          }
         }
         if (items.length < 2) throw new Error('Feed has no stories');
         if (activeFetches[tabId]?.seq !== seq) return;
+        if (tab.id !== 'local' && !fallbackTop) {
+          const names = [...new Set(used)];
+          source = activeSource === 'all'
+            ? (names.length > 2 ? `${names.slice(0, 2).join(' + ')} +${names.length - 2}` : names.join(' + ') || 'All broadcasters')
+            : (names[0] || SOURCE_LABEL[activeSource] || tab.source);
+        }
 
         feed.items = items.map((it) => ({ ...it, fallbackTop }));
         feed.source = source;
@@ -504,17 +578,19 @@ export default {
       readerAbort = controller;
       const timer = track(window.setTimeout(() => { try { controller.abort(); } catch (_) { /* ignore */ } }, 11000));
       try {
-        if (!story.link) throw new Error('No article link');
-        const res = await fetch(`https://r.jina.ai/${story.link}`, {
-          signal: controller.signal,
-          headers: { Accept: 'text/plain' },
-        });
-        let paras = [];
-        if (res.ok) {
-          const text = await res.text();
-          paras = extractArticleText(text);
+        const connected = ctx.network ? ctx.network.isConnected() : (navigator.onLine !== false);
+        if (connected && story.link) {
+          const res = await fetch(`https://r.jina.ai/${story.link}`, {
+            signal: controller.signal,
+            headers: { Accept: 'text/plain' },
+          });
+          let paras = [];
+          if (res.ok) {
+            const text = await res.text();
+            paras = extractArticleText(text);
+          }
+          if (paras.length >= 2) { finishReader(seq, paras, true); return; }
         }
-        if (paras.length >= 2) { finishReader(seq, paras, true); return; }
         const fallback = htmlToParagraphs(story.content);
         if (fallback.length) { finishReader(seq, fallback, false); return; }
         throw new Error('No readable text');
@@ -710,7 +786,8 @@ export default {
       const tab = currentTab();
       const feed = feeds[tab.id];
       const items = feed.items || [];
-      const offline = !navigator.onLine || (!feed.live && (feed.offline || !!feed.error));
+      const connected = ctx.network ? ctx.network.isConnected() : (navigator.onLine !== false);
+      const offline = !connected || (!feed.live && (feed.offline || !!feed.error));
       const statusLabel = tab.id === 'local' && feed.fallbackTop ? (localCity ? `Near ${localCity} · Top stories` : 'Top stories') : (feed.source || tab.source || 'News');
       let statusText = '';
       if (feed.loading && !items.length) statusText = 'Loading stories…';
@@ -759,6 +836,9 @@ export default {
           <div class="nf-feed-head">
             <div class="nf-feed-head__source"><span class="nf-dot${offline ? ' is-offline' : ''}"></span><strong>${escapeHTML(statusLabel)}</strong></div>
             <small>${escapeHTML(statusText)}</small>
+          </div>
+          <div class="nf-sources" role="group" aria-label="News broadcasters">
+            ${SOURCES.map((s) => `<button class="nf-source ripple-host${s.id === activeSource ? ' is-active' : ''}" type="button" data-nf-source="${s.id}" aria-pressed="${s.id === activeSource}">${icon(s.icon, 12, 2)} ${escapeHTML(s.label)}</button>`).join('')}
           </div>
           <div class="nf-feed${feed.loading && !items.length ? ' is-loading' : ''}" data-nf-tab-view="${tab.id}">
             ${content}
@@ -815,6 +895,22 @@ export default {
     function onRootClick(event) {
       const tabBtn = event.target.closest('[data-nf-tab]');
       if (tabBtn && root.contains(tabBtn)) { switchTab(tabBtn.dataset.nfTab); return; }
+      const srcBtn = event.target.closest('[data-nf-source]');
+      if (srcBtn && root.contains(srcBtn)) {
+        const id = srcBtn.dataset.nfSource;
+        if (id && id !== activeSource && SOURCES.some((s) => s.id === id)) {
+          activeSource = id;
+          try { localStorage.setItem(SOURCE_KEY, id); } catch (_) { /* ignore */ }
+          Object.keys(feeds).forEach((k) => {
+            const f = feeds[k];
+            f.items = []; f.live = false; f.fetchedAt = 0; f.error = ''; f.offline = false; f.fallbackTop = false;
+            activeFetches[k]?.controller?.abort?.();
+          });
+          render();
+          fetchTab(activeTab, { force: true });
+        }
+        return;
+      }
       if (event.target.closest('[data-nf-reader-back]')) { closeReader(); return; }
       if (event.target.closest('[data-nf-refresh]')) {
         fetchTab(activeTab, { force: true });
@@ -886,8 +982,14 @@ export default {
     restoreFeedScroll();
 
     const startFeed = feeds[activeTab];
+    const sourceStale = (feed) => {
+      if (!feed.items.length || Date.now() - feed.fetchedAt > TTL_MS) return true;
+      if (activeSource === 'all') return !String(feed.source || '').includes('+') && feed.source !== 'All broadcasters';
+      if (activeSource === 'bbc') return false;
+      return !feed.items.some((it) => it.provider === activeSource);
+    };
     if (activeTab === 'top') {
-      if (!startFeed.items.length || Date.now() - startFeed.fetchedAt > TTL_MS) fetchTab('top');
+      if (sourceStale(startFeed)) fetchTab('top', { force: true });
     } else {
       if (!startFeed.items.length || Date.now() - startFeed.fetchedAt > TTL_MS) fetchTab(activeTab);
       if (!feeds.top.items.length) fetchTab('top');
@@ -899,9 +1001,10 @@ export default {
     }
 
     const onOnline = () => { if (!destroyed) fetchTab(activeTab, { force: true }); };
-    const onOffline = () => { if (!destroyed) render(); };
+    const onOffline = () => { if (!destroyed) { Object.values(activeFetches).forEach((f) => { try { f.controller?.abort(); } catch (_) { /* ignore */ } }); render(); } };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    window.__nfNetChange = () => { if (!destroyed) { if (ctx.network?.isConnected?.()) fetchTab(activeTab, { force: true }); else { Object.values(activeFetches).forEach((f) => { try { f.controller?.abort(); } catch (_) { /* ignore */ } }); Object.keys(feeds).forEach((k) => { if (activeFetches[k]?.controller?.signal?.aborted) { feeds[k].loading = false; } }); render(); } } };
 
     return {
       refresh: () => { if (!destroyed) render(); },

@@ -16,12 +16,6 @@ const TABS = [
   { id: 'general', label: 'General', icon: 'info', sub: 'Units, reset, about' },
 ];
 
-const NETWORKS = [
-  { name: 'Horizon Home', note: '5 GHz · Secured' },
-  { name: 'Guest Network', note: '2.4 GHz · Secured' },
-  { name: 'Studio Mesh', note: '5 GHz · Secured' },
-];
-
 const CAM_TEXT = {
   active: 'The camera watches room light and motion for Night mode.',
   requesting: 'Waiting for camera permission…',
@@ -139,35 +133,33 @@ export default {
       </section>`;
 
     const panelWifi = () => {
-      const on = bool('wifi', true);
-      const current = String(ui('wifiName', 'Horizon Home') || 'Horizon Home');
+      const info = typeof host.networkInfo === 'function' ? host.networkInfo() : { enabled: bool('wifi', true), connected: navigator.onLine !== false, label: 'Wi-Fi', detail: 'Online', effectiveType: '', downlink: 0, rtt: 0 };
+      const on = !!info.enabled;
+      const status = !on ? 'Off' : info.connected ? 'Connected' : 'No internet';
       return `
-        ${head('wifi', 'Wi-Fi', 'Network', 'Connect this display to your home network for live weather and news.', on ? 'Connected' : 'Off')}
-        <button class="set-hero-card ripple-host${on ? ' is-on' : ''}" type="button" data-set-toggle="wifi" role="switch" aria-checked="${on}">
+        ${head('wifi', 'Wi-Fi', 'Real device network', 'HorizonOS reads this device’s actual connection. Turning Wi-Fi off disables weather, news, updates, and every other online feature across the system.', status)}
+        <button class="set-hero-card ripple-host${on && info.connected ? ' is-on' : ''}" type="button" data-set-toggle="wifi" role="switch" aria-checked="${on}">
           <span class="set-hero-card__icon">${icon('wifi', 24)}</span>
           <span class="set-hero-card__text">
-            <strong>${on ? escapeHTML(current) : 'Wi-Fi is off'}</strong>
-            <small>${on ? 'Connected · Secured · Strong signal' : 'Turn on Wi-Fi to pick a network'}</small>
+            <strong>${on ? `${escapeHTML(info.label)} · ${info.connected ? 'Connected' : 'No internet'}` : 'Wi-Fi is off'}</strong>
+            <small>${on ? escapeHTML(info.detail) : 'Turn on Wi-Fi to use online features'}</small>
           </span>
           <span class="app-switch" aria-hidden="true"><i></i></span>
         </button>
         <div class="set-inline-actions">
           <button class="app-btn app-btn--tonal ripple-host" type="button" data-set-toggle="wifi">${icon(on ? 'close' : 'wifi', 15)} ${on ? 'Turn Wi-Fi off' : 'Turn Wi-Fi on'}</button>
+          <button class="app-btn app-btn--outlined ripple-host" type="button" data-set-refresh ${on && info.connected ? '' : 'disabled'}>${icon('refresh', 15)} Refresh data</button>
         </div>
         <section class="cust-subcard">
-          <div class="set-subhead"><strong>Available networks</strong><small>${NETWORKS.length} nearby</small></div>
-          <div class="set-list">
-            ${NETWORKS.map((n) => {
-              const selected = on && current === n.name;
-              return `<button class="set-list-row ripple-host${selected ? ' is-on' : ''}" type="button" data-set-wifi-name="${escapeHTML(n.name)}" data-set-wifi-connect="1">
-                <span class="set-list-row__icon">${icon('wifi', 17)}</span>
-                <span class="set-list-row__text"><strong>${escapeHTML(n.name)}</strong><small>${escapeHTML(n.note)}</small></span>
-                <span class="set-list-row__mark">${selected ? `${icon('check', 14, 2.5)} Connected` : 'Join'}</span>
-              </button>`;
-            }).join('')}
+          <div class="set-subhead"><strong>Connection details</strong><small>Live from this device</small></div>
+          <div class="set-about">
+            <span>Status</span><strong>${on ? (info.connected ? 'Connected' : 'Wi-Fi on · no internet') : 'Wi-Fi off'}</strong>
+            <span>Link</span><strong>${on ? escapeHTML(info.label) : 'Disabled in HorizonOS'}</strong>
+            <span>Connection</span><strong>${on && info.detail ? escapeHTML(info.detail) : '—'}</strong>
+            <span>Online features</span><strong>${on && info.connected ? 'Enabled' : 'Disabled everywhere'}</strong>
           </div>
         </section>
-        <div class="set-foot-note">${icon('lock', 12)} Wi-Fi preferences are saved locally on this display.</div>`;
+        <div class="set-foot-note">${icon('info', 12)} Browsers cannot list nearby Wi-Fi names. HorizonOS shows the real connection type, speed, and latency this device reports, and the Wi-Fi switch controls all online features on this display.</div>`;
     };
 
     const panelDisplay = () => {
@@ -267,7 +259,7 @@ export default {
       const keyboardOn = snd().keyboard !== false;
       return `
         ${head('volume', 'Sounds', 'Sounds', 'Pick notification alerts, ringtones, and keyboard feedback for this display.', `${Math.round(volume * 100)}%`)}
-        ${sliderCard({ key: 'volume', title: 'Media volume', sub: 'Music, soundscapes, and chimes', value: `${Math.round(volume * 100)}%`, min: 0, max: 1, step: 0.05, format: 'percent', labels: ['Mute', 'Loud'], iconName: 'volume' })}
+        ${sliderCard({ key: 'volume', title: 'Media volume', sub: 'Music and media playback', value: `${Math.round(volume * 100)}%`, min: 0, max: 1, step: 0.05, format: 'percent', labels: ['Mute', 'Loud'], iconName: 'volume' })}
         ${sliderCard({ key: 'alarmVolume', title: 'Alarm volume', sub: 'Clock alarms and timers', value: `${Math.round(alarmVolume * 100)}%`, min: 0, max: 1, step: 0.05, format: 'percent', labels: ['Soft', 'Loud'], iconName: 'bell' })}
         <div class="set-subhead"><strong>Notification alerts</strong><small>Tap a sound to preview it</small></div>
         ${soundRow('alert', 'General notifications', 'Default alert for every app', ALERT_SOUNDS, 'bell')}
@@ -414,7 +406,7 @@ export default {
         <section class="cust-subcard">
           <div class="set-subhead"><strong>About</strong><small>HorizonOS V1</small></div>
           <div class="set-about">
-            <span>Version</span><strong>1.0</strong>
+            <span>Version</span><strong>${escapeHTML(String(host.updateInfo?.().current || state.system?.version || '1.4.3'))}</strong>
             <span>Design</span><strong>Material 3 · Material You</strong>
             <span>Storage</span><strong>Local only</strong>
             <span>Offline shell</span><strong>${swReady ? 'Ready' : 'Preparing'}</strong>
@@ -428,11 +420,39 @@ export default {
       notifications: panelNotifications, location: panelLocation, general: panelGeneral,
     };
 
-    const renderPanel = ({ animate = false } = {}) => {
+    const updateCardHTML = () => {
+      const info = typeof host.updateInfo === 'function' ? host.updateInfo() : { available: false, current: '1.4.3', latest: '1.4.3', connected: true };
+      if (info.available) {
+        return `
+          <section class="set-update-card${info.connected ? '' : ' is-offline'}" aria-label="System update">
+            <span class="set-update-card__glow" aria-hidden="true"></span>
+            <span class="set-update-card__icon"><img src="icons/update.png" alt=""></span>
+            <div class="set-update-card__text">
+              <span class="app-eyebrow">System update</span>
+              <strong>HorizonOS v${escapeHTML(info.latest)} is available</strong>
+              <small data-set-update-note>${info.connected ? `You have v${escapeHTML(info.current)}. Save your data, download, and restart to install.` : 'Turn on Wi-Fi to download this update.'}</small>
+            </div>
+            <button class="app-btn app-btn--filled ripple-host" type="button" data-set-update-install ${info.installing ? 'disabled' : ''}>${icon('refresh', 15)} ${info.installing ? 'Installing…' : 'Install update'}</button>
+          </section>`;
+      }
+      return `
+        <section class="set-update-card is-current" aria-label="System update">
+          <span class="set-update-card__icon"><img src="icons/update.png" alt=""></span>
+          <div class="set-update-card__text">
+            <span class="app-eyebrow">System update</span>
+            <strong>HorizonOS is up to date</strong>
+            <small>Version v${escapeHTML(info.latest)} · You have the latest version.</small>
+          </div>
+          <span class="set-update-card__check">${icon('check', 16, 2.6)}</span>
+        </section>`;
+    };
+
+    const renderPanel = ({ animate = false, resetScroll = false } = {}) => {
       const main = root.querySelector('#set-panel');
       if (!main) return;
-      main.innerHTML = (PANELS[tab] || panelAccount)();
-      main.scrollTop = 0;
+      const keepTop = resetScroll ? 0 : (main.scrollTop || 0);
+      main.innerHTML = `${updateCardHTML()}${(PANELS[tab] || panelAccount)()}`;
+      main.scrollTop = keepTop;
       root.querySelectorAll('[data-set-tab]').forEach((b) => {
         const on = b.dataset.setTab === tab;
         b.classList.toggle('is-active', on);
@@ -481,10 +501,39 @@ export default {
       renderPanel({ animate: true });
     };
 
+    const syncToggleInPlace = (el, on) => {
+      if (!el) return;
+      el.classList.toggle('is-on', !!on);
+      if (el.hasAttribute('aria-checked')) el.setAttribute('aria-checked', on ? 'true' : 'false');
+      if (el.hasAttribute('aria-pressed')) el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      if (el.classList.contains('set-hero-card')) {
+        const small = el.querySelector('.set-hero-card__text small');
+        const strong = el.querySelector('.set-hero-card__text strong');
+        if (small && small.dataset.onText && small.dataset.offText) small.textContent = on ? small.dataset.onText : small.dataset.offText;
+        if (strong && strong.dataset.onText && strong.dataset.offText) strong.textContent = on ? strong.dataset.onText : strong.dataset.offText;
+      } else if (el.matches('.app-btn[data-set-toggle]')) {
+        el.innerHTML = `${icon(on ? 'close' : 'wifi', 15)} ${on ? 'Turn Wi-Fi off' : 'Turn Wi-Fi on'}`;
+      }
+    };
+
     const onClick = async (event) => {
       const tabBtn = event.target.closest('[data-set-tab]');
-      if (tabBtn) { tab = tabBtn.dataset.setTab; confirmReset = false; renderPanel({ animate: true }); return; }
-      if (event.target.closest('[data-set-profile]')) { tab = 'account'; renderPanel({ animate: true }); return; }
+      if (tabBtn) { tab = tabBtn.dataset.setTab; confirmReset = false; renderPanel({ animate: true, resetScroll: true }); return; }
+      if (event.target.closest('[data-set-profile]')) { tab = 'account'; renderPanel({ animate: true, resetScroll: true }); return; }
+
+      if (event.target.closest('[data-set-update-install]')) {
+        const btn = event.target.closest('[data-set-update-install]');
+        btn.disabled = true;
+        btn.textContent = 'Installing…';
+        const res = await host.installUpdate?.();
+        if (res && res.ok === false) {
+          btn.disabled = false;
+          btn.innerHTML = `${icon('refresh', 15)} Install update`;
+          const note = root.querySelector('[data-set-update-note]');
+          if (note) note.textContent = res.reason === 'offline' ? 'Turn on Wi-Fi to download this update.' : res.reason === 'latest' ? 'HorizonOS is already up to date.' : 'Please wait…';
+        }
+        return;
+      }
 
       const soundBtn = event.target.closest('[data-set-sound]');
       if (soundBtn) {
@@ -504,14 +553,17 @@ export default {
           if (typeof host.setSound === 'function') host.setSound('keyboard', next);
           else { if (!state.sounds) state.sounds = {}; state.sounds.keyboard = next; host.persist(); }
           if (next && typeof host.previewSound === 'function') host.previewSound('keyboard');
-          renderPanel();
+          syncToggleInPlace(toggleBtn, next);
           return;
         }
-        if (key === 'display-dynamic') { host.setDynamic(!state.theme?.dynamic); renderPanel(); return; }
+        if (key === 'display-dynamic') { host.setDynamic(!state.theme?.dynamic); syncToggleInPlace(toggleBtn, !!state.theme?.dynamic); return; }
         const next = !bool(key, key === 'wifi' || key === 'fullscreen' || key === 'autoBrightness');
-        if (key === 'wifi' && next && !state.ui.wifiName) state.ui.wifiName = 'Horizon Home';
         setUi(key, next);
-        renderPanel();
+        // Wi-Fi refreshes the panel once through handleNetworkChange.
+        if (key !== 'wifi') {
+          root.querySelectorAll(`[data-set-toggle="${CSS.escape(key)}"]`).forEach((el) => syncToggleInPlace(el, next));
+          if (key === 'dnd') renderPanel();
+        }
         return;
       }
 

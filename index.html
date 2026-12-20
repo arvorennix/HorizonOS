@@ -31,15 +31,14 @@
   <link rel="stylesheet" href="css/weather.css">
   <link rel="stylesheet" href="css/news.css">
   <link rel="stylesheet" href="css/games.css">
-  <link rel="stylesheet" href="css/devkit.css">
   <link rel="stylesheet" href="css/clock.css">
   <link rel="stylesheet" href="css/tips.css">
-  <link rel="stylesheet" href="css/widget-board.css">
   <link rel="stylesheet" href="css/settings.css">
+  <link rel="stylesheet" href="css/polish.css">
   <title>HorizonOS — Smart Display</title>
 </head>
 <body>
-  <div id="app" class="os" data-face="home" data-launchpad="closed" data-app="closed" data-music="closed" data-frame="closed" data-control="closed" data-editor="closed" data-night="false" data-night-awake="false">
+  <div id="app" class="os" data-face="home" data-launchpad="closed" data-app="closed" data-music="closed" data-frame="closed" data-control="closed" data-editor="closed" data-return="idle" data-night="false" data-night-awake="false">
 
     <!-- Material You tonal ambient background -->
     <div class="ambient" aria-hidden="true">
@@ -230,8 +229,13 @@
           <span class="lp-clock" id="lp-clock"></span>
         </div>
       </div>
-      <div id="launchpad-grid" class="lp-grid"></div>
-      <div class="lp-empty" id="lp-empty" hidden>No apps found</div>
+      <div class="lp-content">
+        <aside id="lp-notifs" class="lp-notifs" aria-label="Notifications" hidden></aside>
+        <div class="lp-grid-wrap">
+          <div id="launchpad-grid" class="lp-grid"></div>
+          <div class="lp-empty" id="lp-empty" hidden>No apps found</div>
+        </div>
+      </div>
     </section>
 
     <!-- Control Center (pull down from top) -->
@@ -263,23 +267,27 @@
       <div class="music-ui">
         <div class="music-art">
           <img id="music-cover" alt="" decoding="async" draggable="false">
+          <span class="music-art__empty" id="music-art-empty" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="72" height="72" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>
+          </span>
         </div>
         <div class="music-side">
           <div class="music-top-actions">
             <button id="music-mute" class="music-icon-btn ripple-host" type="button" aria-label="Mute"></button>
-            <button id="music-library-btn" class="music-icon-btn ripple-host" type="button" aria-label="Choose soundscape"></button>
+            <button id="music-library-btn" class="music-icon-btn ripple-host" type="button" aria-label="Open music library"></button>
+            <button id="music-open-app" class="music-icon-btn ripple-host" type="button" aria-label="Open Music app"></button>
           </div>
           <div class="music-meta">
-            <h2 id="music-title">Weightless Drift</h2>
-            <p id="music-artist">Horizon Soundscapes</p>
+            <h2 id="music-title">Nothing playing</h2>
+            <p id="music-artist">Add a song from your device to start listening.</p>
           </div>
           <div class="music-controls">
-            <button class="music-ctrl ripple-host" type="button" data-music-action="prev" aria-label="Previous soundscape"></button>
+            <button class="music-ctrl ripple-host" type="button" data-music-action="prev" aria-label="Previous track"></button>
             <button id="music-play" class="music-ctrl music-ctrl--play ripple-host" type="button" data-music-action="toggle" aria-label="Play"></button>
-            <button class="music-ctrl ripple-host" type="button" data-music-action="next" aria-label="Next soundscape"></button>
+            <button class="music-ctrl ripple-host" type="button" data-music-action="next" aria-label="Next track"></button>
           </div>
           <div class="music-progress">
-            <div id="music-slider" class="music-slider" role="slider" tabindex="0" aria-label="Seek soundscape" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div id="music-slider" class="music-slider" role="slider" tabindex="0" aria-label="Seek track" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
               <span class="music-slider__track"><span class="music-slider__fill" id="music-fill"></span><span class="music-slider__knob" id="music-knob"></span></span>
             </div>
             <div class="music-times"><span id="music-elapsed">0:00</span><span id="music-remaining">-0:00</span></div>
@@ -302,6 +310,52 @@
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
       <div class="pf-date" id="pf-date"></div>
+    </section>
+
+    <!-- HorizonOS update progress and update splash -->
+    <section id="update-progress" class="update-progress" aria-hidden="true" role="dialog" aria-modal="true" aria-label="System update">
+      <div class="up-card glass-card">
+        <span class="up-card__glow" aria-hidden="true"></span>
+        <img src="icons/update.png" alt="" class="up-card__icon">
+        <span class="app-eyebrow">HorizonOS update</span>
+        <h2 id="up-title">Updating HorizonOS</h2>
+        <p id="up-note">Saving your data…</p>
+        <div class="up-bar" aria-hidden="true"><i id="up-fill"></i></div>
+        <span class="up-percent" id="up-percent">0%</span>
+      </div>
+    </section>
+    <section id="update-splash" class="update-splash" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Update complete">
+      <div class="update-splash__glow" aria-hidden="true"></div>
+      <div class="update-splash__content">
+        <img src="icons/update.png" alt="HorizonOS update" class="update-splash__icon" draggable="false">
+        <span class="update-splash__eyebrow">Update complete</span>
+        <h2>Your Horizon Display has been updated to the latest version!</h2>
+        <p>HorizonOS <strong>v1.4.3</strong> · Everything is saved and up to date.</p>
+        <button id="update-splash-close" class="update-splash__btn ripple-host" type="button">Close</button>
+      </div>
+    </section>
+
+    <!-- Return (close HorizonOS) prompt -->
+    <section id="return-prompt" class="return-prompt" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Close HorizonOS">
+      <div class="return-card glass-card">
+        <span class="return-card__icon" aria-hidden="true"><img src="apps/icons/return.png" alt=""></span>
+        <span class="app-eyebrow">Return</span>
+        <h2>Close HorizonOS?</h2>
+        <p>Your notes, photos, music, stacks and settings are saved on this display. You can reopen HorizonOS at any time.</p>
+        <div class="return-card__actions">
+          <button id="return-cancel" class="app-btn app-btn--tonal ripple-host" type="button">Stay</button>
+          <button id="return-confirm" class="app-btn app-btn--danger ripple-host" type="button">Close HorizonOS</button>
+        </div>
+      </div>
+    </section>
+    <section id="return-closed" class="return-closed" aria-hidden="true" role="dialog" aria-modal="true" aria-label="HorizonOS closed">
+      <div class="return-closed__inner">
+        <img src="icons/icon-192.png" alt="" draggable="false">
+        <span class="update-splash__eyebrow">HorizonOS</span>
+        <h2>You can close this tab now.</h2>
+        <p>Your display is saved. If this tab did not close by itself, close it from the browser.</p>
+        <button id="return-reopen" class="app-btn app-btn--filled ripple-host" type="button">Reopen HorizonOS</button>
+      </div>
     </section>
 
     <!-- Night mode veil -->

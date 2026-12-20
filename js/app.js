@@ -19,7 +19,6 @@ import {
   escapeHTML,
   WeatherService,
   PhotoStore,
-  SoundscapeEngine,
   weatherSceneHTML,
   NewsService,
   formatPhotoDate,
@@ -36,6 +35,8 @@ import {
   pickAlertName, pickRingtoneName,
 } from './sound-fx.js';
 import { barSuggestions, commitToken, isWord } from './dictionary.js';
+import { MusicEngine } from './music-engine.js';
+import { NetworkService } from './network.js';
 
 const STORAGE_KEY = 'horizonos-v2-state';
 const CHROME_IDLE_MS = 5000;
@@ -47,9 +48,13 @@ const FRAME_EXIT_IDLE_MS = 5000;
 const MAX_FACES = 10;
 const HOLD_TO_REORDER_MS = 460;
 const DEFAULT_DOCK = ['settings', 'photos', 'clock', 'weather'];
+const APP_VERSION = '1.4.3';
+const BASE_VERSION = '1.4.2';
+const UPDATE_NOTIF_ID = `update-${APP_VERSION}`;
+const NOTIF_COLORS = { settings: '#5b9dff', system: '#5b9dff', clock: '#ffd60a', calendar: '#ff6961', reminders: '#ffb340', news: '#ff7a59', games: '#bf5af2', music: '#ff375f', weather: '#64d2ff', photos: '#ff9f0a' };
 const DEFAULT_UI = {
   motion: 1, glass: 0.65, scale: 1, brightness: 0.95, volume: 0.6, alarmVolume: 0.7,
-  wifi: true, wifiName: 'Horizon Home', dnd: false, mute: false, autoBrightness: true, fullscreen: true, nightMode: false,
+  wifi: true, wifiName: 'Wi-Fi', dnd: false, mute: false, autoBrightness: true, fullscreen: true, nightMode: false,
   owner: 'Player One', deviceName: 'HorizonOS Display',
 };
 const FACE_TYPE_IDS = ['home', 'photo', 'weather', 'news'];
@@ -74,7 +79,7 @@ const DEFAULT_STATE = {
   notifications: [],
   calendar: { seeded: false, events: [] },
   games: { ttt: { x: 0, o: 0, draw: 0 }, stats: { played: 0, wins: 0, losses: 0, draws: 0 }, scores: {}, achievements: [], playedGames: {}, recent: [] },
-  widgetBoard: { bgId: '', items: [] },
+  system: { version: BASE_VERSION, pendingSplash: '' },
 };
 
 const FACE_META = {
@@ -167,6 +172,8 @@ const fmCustomize = document.getElementById('fm-customize');
 const fmAdd = document.getElementById('fm-add');
 const launchpadEl = document.getElementById('launchpad');
 const launchpadGrid = document.getElementById('launchpad-grid');
+const lpGridWrap = launchpadGrid.parentElement;
+const lpNotifs = document.getElementById('lp-notifs');
 const lpClock = document.getElementById('lp-clock');
 const lpSearch = document.getElementById('launchpad-search');
 const lpSearchClear = document.getElementById('lp-search-clear');
@@ -216,6 +223,13 @@ const musicElapsed = document.getElementById('music-elapsed');
 const musicRemaining = document.getElementById('music-remaining');
 const musicHandle = document.getElementById('music-close');
 const musicControls = musicEl.querySelector('.music-controls');
+const musicOpenAppBtn = document.getElementById('music-open-app');
+const musicArtEmpty = document.getElementById('music-art-empty');
+
+const updateProgressEl = document.getElementById('update-progress');
+const updateSplashEl = document.getElementById('update-splash');
+const returnPromptEl = document.getElementById('return-prompt');
+const returnClosedEl = document.getElementById('return-closed');
 
 const frameEl = document.getElementById('picture-frame');
 const pfLayers = Array.from(frameEl.querySelectorAll('.pf-layer'));
@@ -380,8 +394,13 @@ function loadState() {
     const gs = g.stats && typeof g.stats === 'object' ? g.stats : {};
     const wb = loaded.widgetBoard && typeof loaded.widgetBoard === 'object' ? loaded.widgetBoard : {};
     const dock = Array.isArray(loaded.dock)
-      ? [...new Set(loaded.dock.filter((id) => typeof id === 'string' && APP_MAP[id] && id !== 'launchpad'))].slice(0, 6)
+      ? [...new Set(loaded.dock.filter((id) => typeof id === 'string' && APP_MAP[id] && id !== 'launchpad' && id !== 'return'))].slice(0, 5)
       : [...DEFAULT_DOCK];
+    const sysRaw = loaded.system && typeof loaded.system === 'object' ? loaded.system : {};
+    const system = {
+      version: sysRaw.version === APP_VERSION ? APP_VERSION : BASE_VERSION,
+      pendingSplash: sysRaw.pendingSplash === APP_VERSION ? APP_VERSION : '',
+    };
     const alarms = Array.isArray(loaded.alarms)
       ? loaded.alarms.filter((a) => a && typeof a === 'object' && /^([01]\d|2[0-3]):[0-5]\d$/.test(String(a.time || ''))).slice(0, 20).map((a, i) => ({
           id: String(a.id || `alarm-restored-${i}`), time: String(a.time), label: String(a.label || 'Alarm').slice(0, 40),
@@ -460,7 +479,7 @@ function loadState() {
         playedGames: g.playedGames && typeof g.playedGames === 'object' ? g.playedGames : {},
         recent: Array.isArray(g.recent) ? g.recent.slice(0, 8) : [],
       },
-      widgetBoard: { bgId: typeof wb.bgId === 'string' ? wb.bgId : '', items: wbItems },
+      system,
     };
   } catch (err) {
     console.warn('[state] Ignoring unreadable saved state.', err);
@@ -493,7 +512,9 @@ function applyUiPrefs() {
   applyBrightnessVars();
   app.dataset.dnd = ui.dnd ? 'true' : 'false';
   app.dataset.mute = ui.mute ? 'true' : 'false';
-  if (sound) sound.volume = Math.max(0.05, ui.volume);
+  app.dataset.wifi = ui.wifi ? 'on' : 'off';
+  if (network) app.dataset.online = network.isConnected() ? 'true' : 'false';
+  if (sound) sound.volume = Math.max(0, ui.volume);
 }
 
 /* Auto brightness: the camera light sensor drives a gentle multiplier on top of
@@ -543,8 +564,30 @@ function setUiPref(key, value) {
     else exitAppFullscreen();
   }
   if (key === 'nightMode') refreshTheme();
-  if (key === 'scale' || key === 'glass' || key === 'motion' || key === 'mute' || key === 'dnd' || key === 'nightMode') renderIsland();
+  if (key === 'wifi' && network) handleNetworkChange(network.notify(), 'wifi');
+  if (key === 'scale' || key === 'glass' || key === 'motion' || key === 'mute' || key === 'dnd' || key === 'nightMode' || key === 'wifi') renderIsland();
   if (['brightness', 'volume', 'alarmVolume', 'glass', 'motion', 'scale'].includes(key)) syncUiControls(key);
+  if (key === 'wifi' && isControlOpen()) syncControlCenter();
+}
+
+/* When Wi-Fi or real connectivity changes, every online surface updates in place. */
+function handleNetworkChange(info, source) {
+  if (!info) return;
+  app.dataset.wifi = info.enabled ? 'on' : 'off';
+  app.dataset.online = info.connected ? 'true' : 'false';
+  const weatherFace = controllers.get('weather');
+  const newsFace = controllers.get('news');
+  if (weatherFace) { if (!info.connected) weather.load().catch(() => {}); weatherFace.refresh?.(); }
+  if (newsFace) { if (!info.connected) news.load().catch(() => {}); newsFace.refresh?.(); }
+  if (info.connected && source !== 'init') {
+    weather.load({ force: true }).catch(() => {});
+    news.load({ force: true }).catch(() => {});
+  }
+  if (activeApp === 'news' && typeof window.__nfNetChange === 'function') window.__nfNetChange();
+  else if (activeApp === 'weather' || activeApp === 'news' || activeApp === 'settings') appController?.refresh?.();
+  if (isLaunchpadOpen()) renderLaunchpadNotifications();
+  if (isControlOpen()) syncControlCenter();
+  renderIsland();
 }
 
 /** Keep every slider and readout in sync with the current UI settings. */
@@ -579,9 +622,13 @@ let rotation = null;
 let sensors = null;
 let night = null;
 
-const weather = new WeatherService();
-const news = new NewsService();
-const sound = new SoundscapeEngine();
+const network = new NetworkService({
+  isWifiEnabled: () => !!state.ui.wifi,
+  onChange: (info, source) => handleNetworkChange(info, source),
+});
+const weather = new WeatherService({ canNetwork: () => network.isConnected() });
+const news = new NewsService({ canNetwork: () => network.isConnected() });
+const sound = new MusicEngine();
 const sfx = new SoundFX({ getSettings: () => state });
 
 function setSound(key, value) {
@@ -644,6 +691,11 @@ const host = {
   refreshData: () => refreshAllData(),
   clearCaches: () => clearAppCaches(),
   notify: (appId, title, body, opts) => pushNotification(appId, title, body, opts),
+  networkInfo: () => network.getInfo(),
+  isNetworkConnected: () => network.isConnected(),
+  updateInfo: () => updateInfo(),
+  installUpdate: () => startSystemUpdate(),
+  showReturnPrompt: () => openReturnPrompt(),
   openClock: (tab = 'alarms') => openApp('clock', null, { tab }),
   setSound: (key, value) => setSound(key, value),
   previewSound: (key, name) => sfx.preview(key, name),
@@ -662,6 +714,7 @@ const ctx = {
   photos,
   sound,
   news,
+  network,
   host,
   get rotation() { return rotation; },
   get night() { return night; },
@@ -686,6 +739,7 @@ const appCtx = {
   photos,
   sound,
   news,
+  network,
   host,
   get appOptions() { return appOptionsData; },
   get rotation() { return rotation; },
@@ -697,8 +751,11 @@ const appCtx = {
    Overlay / face helpers
    ========================================================================== */
 function overlayOpen() {
-  return isManagerOpen() || isLaunchpadOpen() || activeApp !== null || musicOpen() || frameOpen() || isEditorOpen() || isControlOpen();
+  return isManagerOpen() || isLaunchpadOpen() || activeApp !== null || musicOpen() || frameOpen() || isEditorOpen() || isControlOpen() || returnPromptOpen() || returnClosedOpen()
+    || !!(updateSplashEl && updateSplashEl.classList.contains('is-open')) || !!(updateProgressEl && updateProgressEl.classList.contains('is-open'));
 }
+function returnPromptOpen() { return app.dataset.return === 'prompt'; }
+function returnClosedOpen() { return app.dataset.return === 'closed'; }
 function isEditorOpen() { return app.dataset.editor === 'open'; }
 function isControlOpen() { return app.dataset.control === 'open'; }
 function isManagerOpen() { return app.dataset.manager === 'open'; }
@@ -917,7 +974,8 @@ function hideChrome() {
 
 function islandMusicVisible() {
   const st = sound.getState();
-  return st.playing || st.position > 0.4;
+  // The music activity only exists while audio is actually playing.
+  return !!(st.playing && st.track && !musicOpen());
 }
 
 function nextAlarmInfo() {
@@ -1075,12 +1133,7 @@ function renderIsland() {
   islandEl.classList.toggle('is-music-playing', !!(musicOn && st.playing && !st.muted));
   syncVizLoop();
   islandEl.classList.toggle('is-composite', parts.length > 1);
-  if (st.track && Array.isArray(st.track.bars)) {
-    const bars = islandBars.querySelectorAll('i');
-    const colors = st.track.bars;
-    bars.forEach((bar, i) => bar.style.setProperty('--bar', colors[i % colors.length]));
-  }
-  islandMusicBtn.setAttribute('aria-label', `Now playing: ${st.track.title}. Open player`);
+  if (musicOn) islandMusicBtn.setAttribute('aria-label', `Now playing: ${st.track?.title || 'Music'}. Open quick player`);
 
   const stack = currentStack();
   const type = stackType(currentFace);
@@ -1529,37 +1582,64 @@ islandLive.addEventListener('click', (event) => {
 let musicLibOpen = false;
 let musicDragging = false;
 
+function renderMusicLibrary() {
+  const tracks = sound.tracks;
+  musicLibrary.innerHTML = `
+    <div class="music-lib__head">
+      <div><strong>Your music</strong><small>${tracks.length} track${tracks.length === 1 ? '' : 's'} · saved on this device</small></div>
+      <button class="music-lib__add ripple-host" type="button" data-music-upload>${icon('plus', 15, 2.4)} Add audio</button>
+    </div>
+    ${tracks.length ? `<div class="music-lib__list">${tracks.map((track, i) => `
+      <div class="music-track-row${i === sound.index ? ' is-current' : ''}" role="button" tabindex="0" data-track-index="${i}" aria-pressed="${i === sound.index ? 'true' : 'false'}">
+        <img src="${escapeHTML(track.cover)}" alt="" loading="lazy" decoding="async">
+        <span class="music-track-row__text"><strong>${escapeHTML(track.title)}</strong><small>${escapeHTML(track.artist)}</small></span>
+        <span class="music-track-row__dur">${track.duration ? formatClock(track.duration) : '—'}</span>
+        <button class="music-track-row__x ripple-host" type="button" data-track-del="${escapeHTML(track.id)}" aria-label="Remove ${escapeHTML(track.title)}">${icon('close', 13, 2.4)}</button>
+      </div>`).join('')}</div>` : `<div class="music-lib__empty">${icon('music', 30, 1.6)}<strong>No music yet</strong><small>Add MP3, WAV, FLAC, M4A, OGG, OPUS, AAC or any other audio file from your device.</small></div>`}`;
+}
+
 function toggleMusicLibrary(open) {
   musicLibOpen = !!open;
+  if (musicLibOpen) renderMusicLibrary();
   musicLibrary.classList.toggle('is-open', musicLibOpen);
   musicLibrary.setAttribute('aria-hidden', musicLibOpen ? 'false' : 'true');
   musicLibraryBtn.classList.toggle('is-active', musicLibOpen);
 }
 
 function renderMusicProgress(st) {
-  const ratio = clamp01(st.ratio);
+  const ratio = clamp01(st.ratio || 0);
   musicFill.style.transform = `scaleX(${ratio.toFixed(4)})`;
   musicKnob.style.left = `${(ratio * 100).toFixed(2)}%`;
-  musicElapsed.textContent = formatClock(st.position);
-  musicRemaining.textContent = `-${formatClock(Math.max(0, st.duration - st.position))}`;
+  musicElapsed.textContent = formatClock(st.position || 0);
+  musicRemaining.textContent = `-${formatClock(Math.max(0, (st.duration || 0) - (st.position || 0)))}`;
   musicSlider.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
-  musicSlider.setAttribute('aria-valuetext', `${formatClock(st.position)} of ${formatClock(st.duration)}`);
+  musicSlider.setAttribute('aria-valuetext', `${formatClock(st.position || 0)} of ${formatClock(st.duration || 0)}`);
 }
 
 function renderMusic(st) {
-  const { track, playing } = st;
-  musicEl.style.setProperty('--music-art', track.art);
-  if (musicCover.getAttribute('src') !== track.cover) {
-    musicCover.src = track.cover;
-    musicBgImg.src = track.cover;
-  }
-  musicCover.alt = `${track.title} cover art`;
-  musicTitle.textContent = track.title;
-  musicArtist.textContent = track.artist;
+  const track = st.track;
+  const playing = !!st.playing;
+  musicEl.classList.toggle('is-empty', !track);
   musicEl.classList.toggle('is-playing', playing);
   musicEl.classList.toggle('is-muted', !!st.muted);
+  if (track) {
+    musicEl.style.setProperty('--music-art', track.art);
+    if (musicCover.getAttribute('src') !== track.cover) {
+      musicCover.src = track.cover;
+      musicBgImg.src = track.cover;
+    }
+    musicCover.alt = `${track.title} cover art`;
+    musicTitle.textContent = track.title;
+    musicArtist.textContent = track.artist;
+  } else {
+    musicCover.removeAttribute('src');
+    musicBgImg.removeAttribute('src');
+    musicTitle.textContent = 'Nothing playing';
+    musicArtist.textContent = st.error || 'Add a song from your device to start listening.';
+  }
   musicPlayBtn.innerHTML = icon(playing ? 'pause' : 'play', 44);
-  musicPlayBtn.setAttribute('aria-label', playing ? 'Pause soundscape' : 'Play soundscape');
+  musicPlayBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  musicPlayBtn.disabled = !track && !st.tracks.length;
   musicMuteBtn.innerHTML = icon(st.muted ? 'volumeX' : 'volume', 22);
   musicMuteBtn.setAttribute('aria-label', st.muted ? 'Unmute' : 'Mute');
   musicMuteBtn.classList.toggle('is-active', !!st.muted);
@@ -1572,23 +1652,54 @@ function renderMusic(st) {
 
 function openMusic() {
   if (musicOpen() || frameOpen() || isManagerOpen() || isLaunchpadOpen() || activeApp) return;
+  // Capture the island pill so the quick player grows out of it.
+  const r = islandEl.classList.contains('is-visible') ? islandEl.getBoundingClientRect() : null;
+  if (r && r.width > 0) {
+    musicEl.style.setProperty('--music-from-x', `${r.left.toFixed(1)}px`);
+    musicEl.style.setProperty('--music-from-y', `${r.top.toFixed(1)}px`);
+    musicEl.style.setProperty('--music-from-w', `${r.width.toFixed(1)}px`);
+    musicEl.style.setProperty('--music-from-h', `${r.height.toFixed(1)}px`);
+  } else {
+    musicEl.style.removeProperty('--music-from-x');
+    musicEl.style.removeProperty('--music-from-y');
+    musicEl.style.removeProperty('--music-from-w');
+    musicEl.style.removeProperty('--music-from-h');
+  }
   app.dataset.music = 'open';
   musicEl.setAttribute('aria-hidden', 'false');
-  toggleMusicLibrary(false);
-  renderMusic(sound.getState());
+  const st = sound.getState();
+  const openLib = !st.track;
+  renderMusic(st);
+  renderIsland();
+  toggleMusicLibrary(openLib);
   syncRotationPause();
   window.clearTimeout(chromeTimer);
   chromeTimer = 0;
   dockEl.classList.remove('is-visible');
   appDock.classList.remove('is-visible');
   window.clearTimeout(islandTimer);
-  renderIsland();
+  if (r && r.width > 0 && !prefersReducedMotion()) {
+    const sx = r.width / Math.max(1, window.innerWidth);
+    const sy = r.height / Math.max(1, window.innerHeight);
+    try {
+      musicEl.animate([
+        { transform: `translate(${r.left.toFixed(1)}px, ${r.top.toFixed(1)}px) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`, borderRadius: `${Math.round(r.height / 2)}px`, opacity: 0.6 },
+        { transform: 'translate(0, 0) scale(1, 1)', borderRadius: '0px', opacity: 1 },
+      ], { duration: 620, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)' });
+    } catch (_) { /* ignore */ }
+  }
   window.requestAnimationFrame(() => { try { musicEl.focus({ preventScroll: true }); } catch (_) { /* ignore */ } });
+}
+
+function blurInside(el) {
+  const active = document.activeElement;
+  if (el && active && el.contains(active) && typeof active.blur === 'function') active.blur();
 }
 
 function closeMusic() {
   if (!musicOpen()) return;
   app.dataset.music = 'closed';
+  blurInside(musicEl);
   musicEl.setAttribute('aria-hidden', 'true');
   toggleMusicLibrary(false);
   resumeAfterOverlay();
@@ -1605,13 +1716,16 @@ function buildMusicStatic() {
   musicEl.querySelector('[data-music-action="prev"]').innerHTML = icon('prev', 40);
   musicEl.querySelector('[data-music-action="next"]').innerHTML = icon('next', 40);
   musicMuteBtn.innerHTML = icon('volume', 22);
-  musicLibraryBtn.innerHTML = icon('broadcast', 24);
-  musicLibrary.innerHTML = sound.tracks.map((track, i) => `
-    <button class="music-track-row ripple-host" type="button" data-track-index="${i}" aria-pressed="false">
-      <img src="${escapeHTML(track.cover)}" alt="" loading="lazy" decoding="async">
-      <span class="music-track-row__text"><strong>${escapeHTML(track.title)}</strong><small>${escapeHTML(track.artist)}</small></span>
-      <span class="music-track-row__dur">${formatClock(track.duration)}</span>
-    </button>`).join('');
+  musicLibraryBtn.innerHTML = icon('layers', 24);
+  musicOpenAppBtn.innerHTML = icon('music', 22);
+  const fileInput = document.createElement('input');
+  fileInput.id = 'music-file-input';
+  fileInput.type = 'file';
+  fileInput.accept = 'audio/*,.mp3,.wav,.m4a,.flac,.ogg,.opus,.aac,.wma,.aiff,.aif,.alac,.mp4,.webm,.oga,.mka';
+  fileInput.multiple = true;
+  fileInput.hidden = true;
+  musicEl.appendChild(fileInput);
+  renderMusicLibrary();
 
   musicControls.addEventListener('click', (event) => {
     const btn = event.target.closest('[data-music-action]');
@@ -1623,14 +1737,36 @@ function buildMusicStatic() {
     else if (action === 'next') sound.next();
   });
   musicLibrary.addEventListener('click', (event) => {
+    if (event.target.closest('[data-music-upload]')) { fileInput.click(); return; }
+    const del = event.target.closest('[data-track-del]');
+    if (del) { event.stopPropagation(); sound.removeTrack(del.dataset.trackDel); return; }
     const row = event.target.closest('[data-track-index]');
     if (!row) return;
     sound.prime();
     sound.select(Number(row.dataset.trackIndex), { autoplay: true });
     toggleMusicLibrary(false);
   });
+  musicLibrary.addEventListener('keydown', (event) => {
+    const row = event.target.closest('[data-track-index]');
+    if (!row || (event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault();
+    sound.prime();
+    sound.select(Number(row.dataset.trackIndex), { autoplay: true });
+    toggleMusicLibrary(false);
+  });
+  fileInput.addEventListener('change', async () => {
+    const files = Array.from(fileInput.files || []);
+    fileInput.value = '';
+    if (!files.length) return;
+    sound.prime();
+    const res = await sound.addFiles(files);
+    if (res.firstIndex >= 0) sound.select(res.firstIndex, { autoplay: false });
+    renderMusicLibrary();
+    if (musicOpen()) renderMusic(sound.getState());
+  });
   musicLibraryBtn.addEventListener('click', () => toggleMusicLibrary(!musicLibOpen));
   musicMuteBtn.addEventListener('click', () => sound.setMuted(!sound.muted));
+  musicOpenAppBtn.addEventListener('click', () => { closeMusic(); openApp('music', musicOpenAppBtn); });
   musicHandle.addEventListener('click', closeMusic);
 
   musicSlider.addEventListener('pointerdown', (event) => {
@@ -1660,6 +1796,7 @@ function buildMusicStatic() {
 sound.subscribe((st) => {
   renderIsland();
   if (musicOpen()) renderMusic(st);
+  if (musicLibOpen) renderMusicLibrary();
   if (isControlOpen()) syncControlCenter();
   if (activeApp === 'music') appController?.refresh?.();
 });
@@ -1678,7 +1815,77 @@ const manager = {
 };
 let nudgeTimer = 0;
 
+/** Real preview: a static clone of the actual mounted stack face. */
+const PREVIEW_MARKUP_BY_VARIANT = new Set(['calendar', 'reminders', 'game-center']);
+function realPreviewHTML(type, variant) {
+  const controller = controllers.get(type);
+  if (!controller || !controller.el) return '';
+  const wanted = normalizeVariant(type, variant);
+  let temp = null;
+  try {
+    let source = controller.el;
+    // Some stacks change their DOM structure with the style (not just a CSS
+    // class), so mount that exact style once to get an accurate preview.
+    if (PREVIEW_MARKUP_BY_VARIANT.has(type) && source.dataset.variant !== wanted) {
+      temp = mountFace(type, { ...ctx, variant: wanted });
+      source = temp.el;
+    }
+    const clone = source.cloneNode(true);
+    clone.classList.remove('is-active', 'is-swapping');
+    clone.removeAttribute('style');
+    clone.setAttribute('aria-hidden', 'true');
+    clone.dataset.variant = wanted;
+    clone.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
+    clone.querySelectorAll('button, a, input, textarea, select, [tabindex]').forEach((node) => {
+      node.setAttribute('tabindex', '-1');
+      if ('disabled' in node) node.disabled = true;
+    });
+    return `<div class="fmp-real" data-preview-type="${escapeHTML(type)}" aria-hidden="true">${clone.outerHTML}</div>`;
+  } catch (err) {
+    console.warn('[preview] real preview failed', err);
+    return '';
+  } finally {
+    try { temp?.destroy?.(); } catch (_) { /* ignore */ }
+  }
+}
+
 function previewHTML(type, variant) {
+  const real = realPreviewHTML(type, variant);
+  if (real) return real;
+  return legacyPreviewHTML(type, variant);
+}
+
+/* Real previews render the live full-screen face at viewport size, then scale
+   it down to the preview box so every stack preview matches the real stack. */
+function syncRealPreviewScale(scope = document) {
+  scope.querySelectorAll('.fmp-real').forEach((el) => {
+    if (!el.__fmpObs) {
+      el.__fmpObs = true;
+      try { realPreviewRO.observe(el); } catch (_) { /* ignore */ }
+    }
+    const w = el.clientWidth;
+    const h = el.clientHeight;
+    if (w > 0 && h > 0) {
+      const scale = Math.max(w / Math.max(1, window.innerWidth), h / Math.max(1, window.innerHeight));
+      el.style.setProperty('--fmp-scale', scale.toFixed(4));
+    }
+  });
+}
+const realPreviewRO = typeof ResizeObserver === 'function'
+  ? new ResizeObserver((entries) => {
+    entries.forEach(({ target }) => {
+      const w = target.clientWidth;
+      const h = target.clientHeight;
+      if (w > 0 && h > 0) {
+        const scale = Math.max(w / Math.max(1, window.innerWidth), h / Math.max(1, window.innerHeight));
+        target.style.setProperty('--fmp-scale', scale.toFixed(4));
+      }
+    });
+  })
+  : null;
+window.addEventListener('resize', () => syncRealPreviewScale(document));
+
+function legacyPreviewHTML(type, variant) {
   const meta = FACE_META[type] || FACE_META.home;
   const now = new Date();
   const h12 = now.getHours() % 12 || 12;
@@ -1765,8 +1972,8 @@ function previewHTML(type, variant) {
     const fy = Number.isFinite(Number(item?.focusY)) ? Number(item.focusY) : 0.5;
     const zoom = Number(item?.zoom) || 1.05;
     return `
-      <div class="fmp fmp--photo${minimal ? ' fmp--photo-min' : ''}" style="background-image:url('${escapeHTML(item?.src || 'assets/art/dusk.svg')}')">
-        <span class="fmp-photo__img" aria-hidden="true" style="background-image:url('${escapeHTML(item?.src || 'assets/art/dusk.svg')}');background-position:${(fx * 100).toFixed(1)}% ${(fy * 100).toFixed(1)}%;transform:scale(${zoom.toFixed(3)})"></span>
+      <div class="fmp fmp--photo${minimal ? ' fmp--photo-min' : ''}" style="background:${item ? `url('${escapeHTML(item.src)}') center / cover no-repeat` : 'linear-gradient(150deg,#1a2233,#0a0e16)'}">
+        <span class="fmp-photo__img" aria-hidden="true" style="${item ? `background-image:url('${escapeHTML(item.src)}');background-position:${(fx * 100).toFixed(1)}% ${(fy * 100).toFixed(1)}%;transform:scale(${zoom.toFixed(3)})` : ''}"></span>
         <span class="fmp-photo__shade"></span>
         <div class="fmp-photo__clock">
           ${minimal
@@ -1842,6 +2049,7 @@ function buildManagerCards() {
         </div>
       </div>`;
   }).join('');
+  syncRealPreviewScale(fmTrack);
 }
 
 function layoutZoomCards() {
@@ -2010,6 +2218,7 @@ function closeManager(skipResume = false) {
   manager.dragX = 0;
   fmTrack.classList.remove('is-reordering', 'is-lifted', 'is-nudge-left', 'is-nudge-right');
   app.dataset.manager = 'closed';
+  blurInside(managerEl);
   managerEl.setAttribute('aria-hidden', 'true');
   if (skipResume) { renderIsland(); return; }
   resumeAfterOverlay();
@@ -2268,8 +2477,6 @@ fmDelete.addEventListener('click', deleteManagerFace);
 /* ==========================================================================
    Pinned dock + Launchpad (fly-out, search, drag pinning)
    ========================================================================== */
-let lpLastSwipeAt = -1e9;
-let lpSwipe = null;
 let dockDragAt = -1e9;
 let pinDrag = null;
 let lpCloseAnim = 0;
@@ -2298,13 +2505,47 @@ function captureDock() {
   appDock.querySelectorAll('[data-dock-app]').forEach((el) => rects.set(el.dataset.dockApp, el.getBoundingClientRect()));
   const lp = appDock.querySelector('[data-dock-launchpad]');
   if (lp) rects.set('__launchpad', lp.getBoundingClientRect());
+  const ret = appDock.querySelector('[data-dock-return]');
+  if (ret) rects.set('__return', ret.getBoundingClientRect());
   return { rects, pinnedCount: appDock.querySelectorAll('[data-dock-app]').length };
+}
+
+function appNotifColor(id) {
+  return NOTIF_COLORS[id] || APP_MAP[id]?.accent || 'var(--md-sys-color-primary)';
+}
+
+function appHasNotification(id) {
+  return (state.notifications || []).some((n) => n.app === id || (id === 'settings' && n.app === 'system'));
+}
+
+function notifDotHTML(id) {
+  if (!appHasNotification(id)) return '';
+  return `<span class="notif-dot" part="dot" style="--dot-color:${escapeHTML(appNotifColor(id))}" aria-hidden="true"></span>`;
+}
+
+function syncNotificationDots() {
+  const syncOne = (btn, iconWrap, id) => {
+    if (!btn || !iconWrap || !id) return;
+    const has = appHasNotification(id);
+    let dot = iconWrap.querySelector(':scope > .notif-dot');
+    if (has && !dot) {
+      iconWrap.insertAdjacentHTML('beforeend', notifDotHTML(id));
+    } else if (!has && dot) {
+      dot.remove();
+    }
+  };
+  appDock.querySelectorAll('[data-dock-app]').forEach((btn) => syncOne(btn, btn.querySelector('.dock-app__icon'), btn.dataset.dockApp));
+  launchpadGrid.querySelectorAll('.lp-app').forEach((btn) => syncOne(btn, btn.querySelector('.lp-app__icon'), btn.dataset.appId));
 }
 
 function dockIconHTML(id, extraClass = '') {
   const def = APP_MAP[id];
   if (!def) return '';
-  return `<button class="dock-app ripple-host ${extraClass}" type="button" data-dock-app="${escapeHTML(id)}" aria-label="Open ${escapeHTML(def.name)}" title="${escapeHTML(def.name)}"><span class="dock-app__icon"><img src="apps/icons/${escapeHTML(id)}.png" alt="" draggable="false"></span></button>`;
+  return `<button class="dock-app ripple-host ${extraClass}" type="button" data-dock-app="${escapeHTML(id)}" aria-label="Open ${escapeHTML(def.name)}" title="${escapeHTML(def.name)}"><span class="dock-app__icon"><img src="apps/icons/${escapeHTML(id)}.png" alt="" draggable="false">${notifDotHTML(id)}</span></button>`;
+}
+
+function returnButtonHTML() {
+  return `<button class="dock-app dock-app--return ripple-host" type="button" data-dock-return aria-label="Close HorizonOS" title="Close HorizonOS"><span class="dock-app__icon"><img src="apps/icons/return.png" alt="" draggable="false"></span></button>`;
 }
 
 // Rebuild the dock. With `prev` (from captureDock) the change animates: a new
@@ -2312,7 +2553,7 @@ function dockIconHTML(id, extraClass = '') {
 // With no pinned apps the divider disappears and the dock is just the square
 // launchpad button.
 function buildDock(opts = {}) {
-  const pinned = state.dock.filter((id) => APP_MAP[id]);
+  const pinned = state.dock.filter((id) => APP_MAP[id] && id !== 'return').slice(0, 5);
   const prev = opts.prev || null;
   const animate = !!prev && !prefersReducedMotion();
   if (animate && opts.leavingId && prev.rects.has(opts.leavingId)) {
@@ -2333,14 +2574,13 @@ function buildDock(opts = {}) {
     } catch (_) { leaver.remove(); }
   }
   appDock.classList.toggle('is-empty', pinned.length === 0);
-  appDock.innerHTML = pinned.length
-    ? `<div class="dock-pinned">${pinned.map((id) => dockIconHTML(id)).join('')}</div><span class="dock-sep" aria-hidden="true"></span>${launchpadButtonHTML()}`
-    : launchpadButtonHTML();
+  appDock.innerHTML = `${pinned.length ? `<div class="dock-pinned">${pinned.map((id) => dockIconHTML(id)).join('')}</div><span class="dock-sep" aria-hidden="true"></span>` : ''}${launchpadButtonHTML()}<span class="dock-sep dock-sep--return" aria-hidden="true"></span>${returnButtonHTML()}`;
   syncDockActive();
+  syncNotificationDots();
   if (!animate) return;
-  const hadSep = prev.pinnedCount > 0 && !!appDock.querySelector('.dock-sep');
+  const hadSep = prev.pinnedCount > 0 && !!appDock.querySelector('.dock-sep:not(.dock-sep--return)');
   appDock.querySelectorAll('.dock-app').forEach((el) => {
-    const key = el.dataset.dockApp || '__launchpad';
+    const key = el.dataset.dockApp || (el.hasAttribute('data-dock-return') ? '__return' : '__launchpad');
     const old = prev.rects.get(key);
     const now = el.getBoundingClientRect();
     if (!old) {
@@ -2358,7 +2598,7 @@ function buildDock(opts = {}) {
       } catch (_) { /* no WAAPI */ }
     }
   });
-  const sep = appDock.querySelector('.dock-sep');
+  const sep = appDock.querySelector('.dock-sep:not(.dock-sep--return)');
   if (sep && !hadSep) {
     sep.classList.add('is-entering');
     sep.addEventListener('animationend', () => sep.classList.remove('is-entering'), { once: true });
@@ -2370,15 +2610,13 @@ const APP_GENRE_ORDER = [
   'home', 'clock', 'calendar', 'reminders', 'weather', 'news',
   'camera', 'photos', 'picture-frame', 'music',
   'games', 'game-center',
-  'notes', 'widget-board', 'app-store', 'dev-kit', 'tips',
+  'notes', 'app-store', 'tips',
   'settings', 'customizer',
 ];
 
 function sortedApps() {
   const rank = new Map(APP_GENRE_ORDER.map((id, i) => [id, i]));
-  return APPS.slice().sort((a, b) => {
-    if (a.id === 'return') return 1;
-    if (b.id === 'return') return -1;
+  return APPS.filter((a) => a.id !== 'return').sort((a, b) => {
     const ra = rank.has(a.id) ? rank.get(a.id) : 500;
     const rb = rank.has(b.id) ? rank.get(b.id) : 500;
     if (ra !== rb) return ra - rb;
@@ -2399,13 +2637,71 @@ function pinBadgeHTML() {
   return `<svg class="lp-app__pin" viewBox="0 0 24 24" aria-hidden="true"><path d="${PIN_PATH}"/></svg>`;
 }
 
+/* Launchpad notification panel (left side, pushes the app grid right). */
+let lpNotifSwipe = null;
+let lpNotifSwipedAt = -1e9;
+
+function notifAppIcon(appId) {
+  const id = APP_MAP[appId] ? appId : 'settings';
+  return `apps/icons/${id}.png`;
+}
+
+function renderLaunchpadNotifications() {
+  if (!lpNotifs) return;
+  const notifs = (state.notifications || []).slice(0, 12);
+  lpNotifs.hidden = notifs.length === 0;
+  launchpadEl.classList.toggle('has-notifs', notifs.length > 0);
+  if (!notifs.length) { lpNotifs.innerHTML = ''; return; }
+  const now = Date.now();
+  lpNotifs.innerHTML = `
+    <div class="lp-notifs__head"><span class="app-eyebrow">${icon('bell', 13)} Notifications</span><small>${notifs.length}</small></div>
+    <div class="lp-notifs__list hide-scrollbar">
+      ${notifs.map((n) => `
+        <div class="lp-notif" role="button" tabindex="0" data-lp-notif="${escapeHTML(n.id)}" data-lp-notif-app="${escapeHTML(n.app)}" style="--notif-accent:${escapeHTML(appNotifColor(n.app))}">
+          <span class="lp-notif__icon"><img src="${escapeHTML(notifAppIcon(n.app))}" alt="" draggable="false"></span>
+          <span class="lp-notif__text">
+            <strong>${escapeHTML(n.title || 'Notification')}</strong>
+            <small>${escapeHTML(n.body || '')}</small>
+            <em>${escapeHTML(APP_MAP[n.app]?.name || 'HorizonOS')} · ${escapeHTML(timeAgoLabel(n.ts, now))}</em>
+          </span>
+          <button class="lp-notif__x ripple-host" type="button" data-lp-notif-dismiss="${escapeHTML(n.id)}" aria-label="Dismiss ${escapeHTML(n.title || 'notification')}">${icon('close', 13, 2.5)}</button>
+        </div>`).join('')}
+    </div>`;
+}
+
+function dismissNotification(id, { animateEl = null } = {}) {
+  if (id === UPDATE_NOTIF_ID) updateNotifSkipped = true;
+  const remove = () => {
+    state.notifications = (state.notifications || []).filter((n) => n.id !== id);
+    persist();
+    syncNotificationDots();
+    if (isLaunchpadOpen()) { renderLaunchpadNotifications(); layoutLaunchpad(); }
+    if (isControlOpen()) syncControlCenter();
+  };
+  if (animateEl) {
+    animateEl.classList.add('is-dismissing');
+    window.setTimeout(remove, 200);
+  } else remove();
+}
+
+function openNotificationTarget(id) {
+  const n = (state.notifications || []).find((it) => it.id === id);
+  if (!n) return;
+  const appId = APP_MAP[n.app] ? n.app : (n.app === 'system' ? 'settings' : null);
+  if (!appId) return;
+  const origin = launchpadGrid.querySelector(`[data-app-id="${appId}"] .lp-app__icon`) || launchpadEl.querySelector(`[data-lp-notif="${CSS.escape(id)}"] .lp-notif__icon`);
+  dismissNotification(id);
+  closeLaunchpad(true);
+  openApp(appId, origin, null);
+}
+
 function buildLaunchpad(query = lpSearch.value) {
   const list = filteredApps(query);
   launchpadGrid.innerHTML = list.map((a) => {
     const pinned = state.dock.includes(a.id);
     return `
     <button class="lp-app ripple-host${pinned ? ' is-pinned' : ''}" type="button" data-app-id="${escapeHTML(a.id)}" aria-label="Open ${escapeHTML(a.name)}${pinned ? ', pinned to dock' : ''}">
-      <span class="lp-app__icon"><img src="apps/icons/${escapeHTML(a.id)}.png" alt="" draggable="false" decoding="async"></span>
+      <span class="lp-app__icon"><img src="apps/icons/${escapeHTML(a.id)}.png" alt="" draggable="false" decoding="async">${notifDotHTML(a.id)}</span>
       <span class="lp-app__label">${pinned ? pinBadgeHTML() : ''}<span class="lp-app__name">${escapeHTML(a.name)}</span></span>
     </button>`;
   }).join('');
@@ -2472,7 +2768,7 @@ function layoutLaunchpad() {
     launchpadGrid.classList.remove('is-tight');
     return;
   }
-  const gridW = launchpadEl.clientWidth - (parseFloat(getComputedStyle(launchpadEl).paddingLeft) || 0) - (parseFloat(getComputedStyle(launchpadEl).paddingRight) || 0);
+  const gridW = lpGridWrap.clientWidth;
   const gridH = launchpadGrid.clientHeight;
   if (gridW < 20 || gridH < 20) return;
   const query = lpSearch.value.trim();
@@ -2516,6 +2812,20 @@ window.addEventListener('resize', () => {
   lpResizeTimer = window.setTimeout(() => { if (isLaunchpadOpen()) layoutLaunchpad(); }, 360);
 });
 
+function prepareLaunchpadFlyIn() {
+  const sr = launchpadEl.getBoundingClientRect();
+  const cx = sr.left + sr.width / 2;
+  const cy = sr.top + sr.height * 0.54;
+  launchpadGrid.querySelectorAll('.lp-app').forEach((el, i) => {
+    const r = el.getBoundingClientRect();
+    const dx = cx - (r.left + r.width / 2);
+    const dy = cy - (r.top + r.height / 2);
+    el.style.setProperty('--fly-x', `${dx.toFixed(1)}px`);
+    el.style.setProperty('--fly-y', `${dy.toFixed(1)}px`);
+    el.style.setProperty('--fly-delay', `${Math.min(260, i * 16)}ms`);
+  });
+}
+
 function openLaunchpad() {
   if (overlayOpen() || isLaunchpadOpen()) return;
   syncRotationPause();
@@ -2531,15 +2841,20 @@ function openLaunchpad() {
   launchpadEl.setAttribute('aria-hidden', 'false');
   launchpadEl.classList.remove('is-entering');
   buildDock();
+  renderLaunchpadNotifications();
   buildLaunchpad('');
   renderIsland();
   void launchpadEl.offsetWidth;
   if (!prefersReducedMotion()) {
+    prepareLaunchpadFlyIn();
+    void launchpadEl.offsetWidth;
     launchpadEl.classList.add('is-entering');
-    lpEnterTimer = window.setTimeout(() => launchpadEl.classList.remove('is-entering'), 780);
+    lpEnterTimer = window.setTimeout(() => launchpadEl.classList.remove('is-entering'), 980);
   }
   window.requestAnimationFrame(() => {
     syncDockActive();
+    layoutLaunchpad();
+    syncNotificationDots();
     const first = launchpadGrid.querySelector('.lp-app');
     if (first) { try { first.focus({ preventScroll: true }); } catch (_) { /* ignore */ } }
   });
@@ -2547,21 +2862,25 @@ function openLaunchpad() {
 
 function closeLaunchpad(skipResume = false) {
   if (!isLaunchpadOpen()) return;
+  window.clearTimeout(lpCloseAnim);
   window.clearTimeout(lpEnterTimer);
-  launchpadEl.classList.remove('is-entering');
   app.dataset.launchpad = 'closing';
+  lpNotifSwipe = null;
   window.clearTimeout(lpCloseAnim);
   lpCloseAnim = window.setTimeout(() => {
     if (app.dataset.launchpad === 'closing') {
       app.dataset.launchpad = 'closed';
+      blurInside(launchpadEl);
       launchpadEl.setAttribute('aria-hidden', 'true');
+      launchpadEl.classList.remove('is-entering');
+      launchpadGrid.querySelectorAll('.lp-app').forEach((el) => { el.style.removeProperty('--fly-x'); el.style.removeProperty('--fly-y'); el.style.removeProperty('--fly-delay'); });
     }
-  }, prefersReducedMotion() ? 40 : 380);
+  }, prefersReducedMotion() ? 40 : 320);
   syncDockActive();
   closeSoftKeyboard();
   cancelPinDrag();
   // Once the fade + blur out has finished, let the island come back.
-  window.setTimeout(() => { if (app.dataset.launchpad === 'closed') renderIsland(); }, prefersReducedMotion() ? 70 : 400);
+  window.setTimeout(() => { if (app.dataset.launchpad === 'closed') renderIsland(); }, prefersReducedMotion() ? 70 : 340);
   if (skipResume) { renderIsland(); return; }
   resumeAfterOverlay();
 }
@@ -2574,6 +2893,8 @@ function cancelPinDrag() {
   window.clearTimeout(d.holdTimer);
   d.ghost?.remove();
   d.el?.classList.remove('is-lifted');
+  appDock.querySelectorAll('.is-drop-before').forEach((el) => el.classList.remove('is-drop-before'));
+  appDock.querySelectorAll('.dock-pinned [data-dock-app]').forEach((el) => { el.style.transform = ''; });
   dockDrop.classList.remove('is-active', 'is-unpin');
   document.body.classList.remove('is-pinning');
 }
@@ -2632,6 +2953,33 @@ function movePinDrag(event) {
   d.unpin = res.unpin;
   if (d.ghost) d.ghost.classList.toggle('is-unpin', !!res.unpin);
   if (d.ghost) d.ghost.classList.toggle('is-over', !!res.overDock);
+  // Show where the app will land while dragging over the dock, and slide the
+  // other icons aside live so the reorder is visible before the drop.
+  const pinnedEls = Array.from(appDock.querySelectorAll('.dock-pinned [data-dock-app]'));
+  pinnedEls.forEach((el) => { el.classList.remove('is-drop-before'); el.style.transform = ''; });
+  d.insertIndex = pinnedEls.length;
+  if (res.overDock) {
+    for (let i = 0; i < pinnedEls.length; i++) {
+      const r = pinnedEls[i].getBoundingClientRect();
+      if (event.clientX < r.left + r.width / 2) {
+        d.insertIndex = i;
+        if (pinnedEls[i].dataset.dockApp !== d.appId) pinnedEls[i].classList.add('is-drop-before');
+        break;
+      }
+    }
+    const sample = pinnedEls[0]?.getBoundingClientRect();
+    const slot = (sample?.width || 0) + 2 * uiScale;
+    const cur = d.from === 'dock' ? state.dock.indexOf(d.appId) : -1;
+    pinnedEls.forEach((el, i) => {
+      if (el.dataset.dockApp === d.appId) return;
+      let shift = 0;
+      if (cur >= 0) {
+        if (cur < i && d.insertIndex > i) shift = -slot;
+        else if (cur > i && d.insertIndex <= i) shift = slot;
+      } else if (i >= d.insertIndex) shift = slot;
+      if (shift) el.style.transform = `translateX(${shift.toFixed(1)}px)`;
+    });
+  }
 }
 
 function endPinDrag(event) {
@@ -2648,24 +2996,27 @@ function endPinDrag(event) {
   let changed = false;
   if (res.overDock) {
     if (!state.dock.includes(id)) {
-      if (state.dock.length < 6) state.dock.push(id);
-      else {
-        const evicted = state.dock[state.dock.length - 1];
-        state.dock[state.dock.length - 1] = id;
-        if (evicted && evicted !== id) leaving.push(evicted);
+      let at = Number.isInteger(d.insertIndex) ? d.insertIndex : state.dock.length;
+      const evicted = [];
+      if (state.dock.length >= 5) {
+        const last = state.dock[state.dock.length - 1];
+        state.dock.pop();
+        if (last) evicted.push(last);
+        if (at > state.dock.length) at = state.dock.length;
       }
+      state.dock.splice(Math.max(0, Math.min(at, state.dock.length)), 0, id);
+      leaving.push(...evicted);
       changed = true;
     } else if (d.from === 'dock') {
-      const btns = Array.from(appDock.querySelectorAll('.dock-pinned [data-dock-app]'));
-      let target = btns.length - 1;
-      for (let i = 0; i < btns.length; i++) {
-        const r = btns[i].getBoundingClientRect();
-        if (event.clientX < r.left + r.width / 2) { target = i; break; }
-      }
       const cur = state.dock.indexOf(id);
-      state.dock.splice(cur, 1);
-      state.dock.splice(Math.min(target, state.dock.length), 0, id);
-      changed = true;
+      let target = Number.isInteger(d.insertIndex) ? d.insertIndex : cur;
+      if (cur < target) target -= 1;
+      target = Math.max(0, Math.min(target, state.dock.length - 1));
+      if (target !== cur) {
+        state.dock.splice(cur, 1);
+        state.dock.splice(target, 0, id);
+        changed = true;
+      }
     }
   } else if (res.unpin) {
     if (state.dock.includes(id)) {
@@ -2714,6 +3065,8 @@ window.addEventListener('touchmove', (event) => {
 
 appDock.addEventListener('click', (event) => {
   if (performance.now() - dockDragAt < 300) { event.preventDefault(); event.stopPropagation(); return; }
+  const returnBtn = event.target.closest('[data-dock-return]');
+  if (returnBtn) { openReturnPrompt(); return; }
   const launchBtn = event.target.closest('[data-dock-launchpad]');
   if (launchBtn) { toggleLaunchpad(); return; }
   const appBtn = event.target.closest('[data-dock-app]');
@@ -2721,15 +3074,24 @@ appDock.addEventListener('click', (event) => {
 });
 
 launchpadEl.addEventListener('click', (event) => {
-  if (performance.now() - lpLastSwipeAt < 320 || performance.now() - dockDragAt < 320) return;
-  const appBtn = event.target.closest('[data-app-id]');
-  if (appBtn) {
-    openApp(appBtn.dataset.appId, appBtn.querySelector('.lp-app__icon') || appBtn);
-    return;
-  }
+  if (performance.now() - dockDragAt < 320) return;
+  if (performance.now() - lpNotifSwipedAt < 280) return;
   if (event.target.closest('#lp-search-clear')) {
     lpSearch.value = '';
     buildLaunchpad('');
+    return;
+  }
+  const dismiss = event.target.closest('[data-lp-notif-dismiss]');
+  if (dismiss) {
+    const el = dismiss.closest('.lp-notif');
+    dismissNotification(dismiss.dataset.lpNotifDismiss, { animateEl: el });
+    return;
+  }
+  const notif = event.target.closest('[data-lp-notif]');
+  if (notif) { openNotificationTarget(notif.dataset.lpNotif); return; }
+  const appBtn = event.target.closest('[data-app-id]');
+  if (appBtn) {
+    openApp(appBtn.dataset.appId, appBtn.querySelector('.lp-app__icon') || appBtn);
     return;
   }
 });
@@ -2738,30 +3100,51 @@ lpSearch.addEventListener('input', () => buildLaunchpad(lpSearch.value));
 lpSearch.addEventListener('focus', () => openSoftKeyboard(lpSearch));
 lpSearch.addEventListener('pointerdown', () => openSoftKeyboard(lpSearch));
 
-launchpadEl.addEventListener('pointerdown', (event) => {
+// Swipe a launchpad notification to the left to dismiss it. The launchpad
+// itself has no swipe-down close gesture.
+lpNotifs.addEventListener('pointerdown', (event) => {
   if (event.pointerType === 'mouse' && event.button !== 0) return;
-  if (event.target.closest('.lp-app, .lp-search, .dock')) return;
-  lpSwipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  if (event.target.closest('.lp-notif__x')) return;
+  const card = event.target.closest('.lp-notif');
+  if (!card) return;
+  lpNotifSwipe = { id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, locked: null, card };
+  card.classList.add('is-swiping');
+  try { card.setPointerCapture?.(event.pointerId); } catch (_) { /* ignore */ }
 });
 window.addEventListener('pointermove', (event) => {
-  if (!lpSwipe || lpSwipe.id !== event.pointerId || !isLaunchpadOpen()) return;
-  const dy = event.clientY - lpSwipe.y;
-  if (dy > 0 && Math.abs(dy) > Math.abs(event.clientX - lpSwipe.x)) {
-    launchpadEl.style.setProperty('--lp-pull', `${Math.min(28, dy * 0.25).toFixed(1)}px`);
-  }
-}, { passive: true });
-window.addEventListener('pointerup', (event) => {
-  if (!lpSwipe || lpSwipe.id !== event.pointerId) return;
-  const s = lpSwipe;
-  lpSwipe = null;
-  launchpadEl.style.removeProperty('--lp-pull');
-  if (!isLaunchpadOpen()) return;
+  const s = lpNotifSwipe;
+  if (!s || s.id !== event.pointerId) return;
   const dx = event.clientX - s.x;
   const dy = event.clientY - s.y;
-  if (dy > 64 && dy > Math.abs(dx) * 1.2) {
-    lpLastSwipeAt = performance.now();
-    closeLaunchpad();
+  if (!s.locked) {
+    if (Math.hypot(dx, dy) < 6) return;
+    s.locked = Math.abs(dx) > Math.abs(dy) * 0.8 ? 'x' : 'y';
+    if (s.locked === 'y') { s.card.classList.remove('is-swiping'); lpNotifSwipe = null; return; }
   }
+  s.dx = Math.min(0, dx);
+  s.card.style.transform = `translateX(${s.dx.toFixed(1)}px)`;
+  s.card.style.opacity = String(Math.max(0.25, 1 + s.dx / 260));
+}, { passive: true });
+function endLpNotifSwipe(event) {
+  const s = lpNotifSwipe;
+  if (!s || s.id !== event.pointerId) return;
+  lpNotifSwipe = null;
+  s.card.classList.remove('is-swiping');
+  s.card.style.transform = '';
+  s.card.style.opacity = '';
+  if (s.locked === 'x' && s.dx < -64) {
+    lpNotifSwipedAt = performance.now();
+    dismissNotification(s.card.dataset.lpNotif, { animateEl: s.card });
+  }
+}
+window.addEventListener('pointerup', endLpNotifSwipe);
+window.addEventListener('pointercancel', endLpNotifSwipe);
+lpNotifs.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  const card = event.target.closest('.lp-notif');
+  if (!card || event.target.closest('button')) return;
+  event.preventDefault();
+  openNotificationTarget(card.dataset.lpNotif);
 });
 
 /* ==========================================================================
@@ -2773,12 +3156,26 @@ const appRuntime = {
   drag: null,
   closing: false,
   transition: null,
+  anims: [],
+  lastOrigin: null,
 };
+
+function cancelAppAnims() {
+  while (appRuntime.anims.length) {
+    const anim = appRuntime.anims.pop();
+    try { anim.cancel(); } catch (_) { /* ignore */ }
+  }
+}
+
+function appFlatColor(def) {
+  return `color-mix(in srgb, ${def?.accent || '#5b8def'} 16%, #0d1016)`;
+}
 
 function clearAppTimers() {
   while (appRuntime.timers.length) window.clearTimeout(appRuntime.timers.pop());
   window.clearTimeout(appRuntime.transition);
   appRuntime.transition = 0;
+  cancelAppAnims();
   if (appRuntime.splashAnim) {
     try { appRuntime.splashAnim.cancel(); } catch (_) { /* ignore */ }
     appRuntime.splashAnim = null;
@@ -2830,6 +3227,7 @@ function resetAppSurface() {
 
 function finishAppClose(skipResume = false) {
   clearAppTimers();
+  cancelAppAnims();
   try { appSplashIconWrap.getAnimations?.().forEach((a) => a.cancel()); } catch (_) { /* ignore */ }
   if (appController && typeof appController.destroy === 'function') {
     try { appController.destroy(); } catch (err) { console.warn('[app] destroy failed', err); }
@@ -2855,7 +3253,39 @@ function finishAppClose(skipResume = false) {
 
 function closeApp({ skipResume = false } = {}) {
   if (!activeApp) return;
-  finishAppClose(skipResume);
+  if (skipResume || appRuntime.closing || prefersReducedMotion()) {
+    finishAppClose(skipResume);
+    return;
+  }
+  // The app centers, morphs into its icon and fades while the stack zooms back.
+  appRuntime.closing = true;
+  cancelAppAnims();
+  try { appSplashIconWrap.getAnimations?.().forEach((a) => a.cancel()); } catch (_) { /* ignore */ }
+  appSplash.classList.add('is-gone');
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const targetSize = Math.max(64, Math.min(132 * uiScale, H * 0.3));
+  const sx = targetSize / W;
+  const sy = targetSize / H;
+  const tx = W / 2 - targetSize / 2;
+  const ty = H / 2 - targetSize / 2;
+  const surf = appSurface;
+  surf.style.transformOrigin = '0 0';
+  let anim = null;
+  try {
+    anim = surf.animate([
+      { transform: 'translate(0px, 0px) scale(1, 1)', borderRadius: '0px', opacity: 1, filter: 'blur(0px)' },
+      { transform: `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`, borderRadius: `${Math.round(targetSize * 0.24)}px`, opacity: 0, filter: 'blur(1.5px)' },
+    ], { duration: 360, easing: 'cubic-bezier(0.32, 0, 0.2, 1)', fill: 'both' });
+  } catch (_) { /* no WAAPI */ }
+  // Hide the stack app state right away so the background zooms back smoothly.
+  appStage.classList.add('is-closing');
+  window.clearTimeout(appRuntime.transition);
+  appRuntime.transition = window.setTimeout(() => {
+    appRuntime.transition = 0;
+    try { anim?.cancel(); } catch (_) { /* ignore */ }
+    finishAppClose();
+  }, 360);
 }
 
 function openApp(id, originEl = null, options = null) {
@@ -2910,17 +3340,17 @@ function openApp(id, originEl = null, options = null) {
     appRootEl.innerHTML = `<div class="app-page"><div class="app-body app-body--center"><div class="app-card app-empty"><strong>${escapeHTML(def.name)} could not open</strong><p>${escapeHTML(String(err && err.message || err))}</p></div></div></div>`;
   }
 
-  // Splash content
+  // Splash content is only used by apps that keep a launch screen (App Store).
   const sticky = !!def.stickySplash;
-  appSplash.setAttribute('aria-hidden', 'false');
   appSplashIcon.src = `apps/icons/${id}.png`;
   appSplashIcon.alt = '';
   appSplashName.textContent = def.name;
-  // Launching shows the icon and name only — no description text.
   appSplashNote.textContent = sticky ? (def.splashNote || def.blurb || 'Not available yet') : '';
   const targetSize = Math.max(76, Math.min(148 * uiScale, window.innerHeight * 0.31));
   appSplashIconWrap.style.width = `${Math.round(targetSize)}px`;
   appSplashIconWrap.style.height = `${Math.round(targetSize)}px`;
+  appStage.style.setProperty('--app-flat', appFlatColor(def));
+  appRuntime.lastOrigin = originRect;
 
   syncRotationPause();
   window.clearTimeout(chromeTimer);
@@ -2930,88 +3360,76 @@ function openApp(id, originEl = null, options = null) {
   window.clearTimeout(islandTimer);
   renderIsland();
 
-  // FLIP the icon from its launch origin, lift it up, then let it float while the app rises.
-  const finalRect = appSplashIconWrap.getBoundingClientRect();
-  const from = originRect || {
-    left: window.innerWidth / 2 - targetSize * 0.25,
-    top: window.innerHeight / 2 - targetSize * 0.25,
-    width: targetSize * 0.5,
-    height: targetSize * 0.5,
-  };
-  const dx = from.left - finalRect.left;
-  const dy = from.top - finalRect.top;
-  const sc = Math.max(0.12, from.width / Math.max(1, finalRect.width));
-  try {
-    appRuntime.splashAnim = appSplashIconWrap.animate(
-      [
-        { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${sc.toFixed(3)})`, offset: 0, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
-        { transform: 'translate(0px, -20px) scale(1.09)', offset: 0.58, easing: 'cubic-bezier(0.3, 0, 0.2, 1)' },
-        { transform: 'translate(0px, -4px) scale(1)', offset: 1 },
-      ],
-      { duration: 760, fill: 'both' }
-    );
-  } catch (_) { /* no WAAPI */ }
-
   if (sticky) {
-    // App Store stays on its splash until the user swipes up from the bottom.
-    appStage.classList.add('is-stuck');
-    appSplash.classList.add('is-stuck');
+    appSplash.setAttribute('aria-hidden', 'false');
+    appSplash.classList.add('is-stuck', 'is-centered');
     appWindow.setAttribute('aria-hidden', 'true');
-    appSplash.classList.add('is-centered');
+    appStage.classList.add('is-stuck');
     return;
   }
 
-  // The app card rises into place behind the icon while the background fades in.
+  // No splash page. The app lifts off its icon, stretches to full screen, and
+  // the UI masks in over the app's flat background colour.
+  appSplash.setAttribute('aria-hidden', 'true');
+  appSplash.classList.add('is-gone');
+  appWindow.setAttribute('aria-hidden', 'false');
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const from = originRect || {
+    left: W / 2 - targetSize / 2, top: H / 2 - targetSize / 2, width: targetSize, height: targetSize,
+  };
+  const sx = from.width / W;
+  const sy = from.height / H;
+  appSurface.style.transformOrigin = '0 0';
+  appSurface.style.borderRadius = `${Math.round(from.width * 0.24)}px`;
+  if (!prefersReducedMotion()) {
+    try {
+      const lift = appSurface.animate([
+        { transform: `translate(${from.left.toFixed(1)}px, ${from.top.toFixed(1)}px) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`, borderRadius: `${Math.round(from.width * 0.24)}px` },
+        { transform: 'translate(0px, 0px) scale(1.012, 1.012)', borderRadius: '18px', offset: 0.72 },
+        { transform: 'translate(0px, 0px) scale(1, 1)', borderRadius: '0px' },
+      ], { duration: 680, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)', fill: 'both' });
+      appRuntime.anims.push(lift);
+      const wash = appBackdrop.animate([
+        { opacity: 0 }, { opacity: 1 },
+      ], { duration: 460, delay: 80, easing: 'cubic-bezier(0.2, 0, 0, 1)', fill: 'both' });
+      appRuntime.anims.push(wash);
+      const ui = appWindow.animate([
+        { opacity: 0, clipPath: 'inset(10% 8% 10% 8% round 34px)', transform: 'scale(1.015)' },
+        { opacity: 1, clipPath: 'inset(0% 0% 0% 0% round 0px)', transform: 'scale(1)' },
+      ], { duration: 640, delay: 170, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)', fill: 'both' });
+      appRuntime.anims.push(ui);
+    } catch (_) { /* no WAAPI */ }
+  }
+  appStage.classList.add('is-revealing');
+  appWindow.classList.add('is-revealed');
+  appHomePill.classList.add('is-active');
   appTimer(() => {
-    appStage.classList.add('is-revealing');
-    appWindow.classList.add('is-revealed');
-    appWindow.setAttribute('aria-hidden', 'false');
-    appSplash.classList.add('is-centered');
-    appHomePill.classList.add('is-active');
-  }, 300);
-  appTimer(() => {
-    if (appRuntime.splashAnim) { try { appRuntime.splashAnim.cancel(); } catch (_) { /* ignore */ } appRuntime.splashAnim = null; }
-    appSplashIconWrap.style.transform = '';
-    appSplash.classList.add('is-doing');
-  }, 780);
-  // Splash and its backdrop wash out together, leaving the app on screen.
-  appTimer(() => {
-    appSplash.classList.add('is-gone');
-  }, 1080);
-  appTimer(() => {
-    appSplash.setAttribute('aria-hidden', 'true');
-    appSplash.classList.remove('is-doing');
-    if (appRuntime.splashAnim) { try { appRuntime.splashAnim.cancel(); } catch (_) { /* ignore */ } appRuntime.splashAnim = null; }
-    appSplashIconWrap.style.transform = '';
+    cancelAppAnims();
+    appSurface.style.transform = '';
+    appSurface.style.borderRadius = '';
+    appWindow.style.opacity = '';
+    appWindow.style.clipPath = '';
+    appWindow.style.transform = '';
+    appSplash.classList.remove('is-gone');
     try { appWindow.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
-  }, 1550);
+  }, prefersReducedMotion() ? 30 : 840);
 }
 
 function finishSwipeClose() {
   if (!activeApp || appRuntime.closing) return;
-  appRuntime.closing = true;
   appRuntime.drag = null;
-  // Make sure the splash icon is not mid-flight; it would otherwise float over the close.
-  try { appSplashIconWrap.getAnimations?.().forEach((a) => a.cancel()); } catch (_) { /* ignore */ }
-  appSplash.classList.remove('is-centered');
-  appSplash.classList.add('is-gone');
-  appSplashIconWrap.style.transform = '';
-  appWindow.style.transition = 'transform 0.34s cubic-bezier(0.3, 0, 0.8, 0.15), opacity 0.26s ease';
-  appWindow.style.transform = 'scale(0.94)';
-  appWindow.style.opacity = '0';
-  const surface = appSurface;
-  surface.style.transition = 'transform 0.34s cubic-bezier(0.3, 0, 0.8, 0.15), opacity 0.28s ease';
-  const currentY = surface.dataset.dragY ? Number(surface.dataset.dragY) : 0;
-  const targetY = Math.min(-120, currentY - Math.max(150, window.innerHeight * 0.32));
-  surface.style.transform = `translate3d(0, ${targetY}px, 0) scale(0.8)`;
-  surface.style.opacity = '0';
-  appStage.classList.add('is-closing');
   appStage.classList.remove('is-dragging');
-  window.clearTimeout(appRuntime.transition);
-  appRuntime.transition = window.setTimeout(() => {
-    appRuntime.transition = 0;
-    finishAppClose();
-  }, 340);
+  appSurface.style.transition = '';
+  appSurface.style.transform = '';
+  appSurface.style.opacity = '';
+  appSurface.style.borderRadius = '';
+  appSurface.style.transformOrigin = '';
+  delete appSurface.dataset.dragY;
+  appWindow.style.transition = '';
+  appWindow.style.transform = '';
+  appWindow.style.opacity = '';
+  closeApp();
 }
 
 function appBeginDrag(event) {
@@ -3200,10 +3618,204 @@ function prepareReturn() {
   if (activeApp) finishAppClose(true);
 }
 
+/* Return is a shell button, not an app: it asks before closing HorizonOS. */
+function openReturnPrompt() {
+  if (returnPromptOpen() || returnClosedOpen()) return;
+  closeSoftKeyboard();
+  app.dataset.return = 'prompt';
+  returnPromptEl.setAttribute('aria-hidden', 'false');
+  window.clearTimeout(chromeTimer);
+  chromeTimer = 0;
+  syncRotationPause();
+  renderIsland();
+  window.requestAnimationFrame(() => { try { document.getElementById('return-cancel')?.focus({ preventScroll: true }); } catch (_) { /* ignore */ } });
+}
+
+function closeReturnPrompt() {
+  if (!returnPromptOpen()) return;
+  app.dataset.return = 'idle';
+  blurInside(returnPromptEl);
+  returnPromptEl.setAttribute('aria-hidden', 'true');
+  if (isLaunchpadOpen()) { renderIsland(); return; }
+  resumeAfterOverlay();
+  renderIsland();
+}
+
+function confirmReturn() {
+  if (!returnPromptOpen()) return;
+  returnPromptEl.setAttribute('aria-hidden', 'true');
+  if (isLaunchpadOpen()) closeLaunchpad(true);
+  if (isManagerOpen()) closeManager(true);
+  if (musicOpen()) closeMusic();
+  prepareReturn();
+  try { window.close(); } catch (_) { /* browser may block closing */ }
+  window.setTimeout(() => {
+    app.dataset.return = 'closed';
+    returnClosedEl.setAttribute('aria-hidden', 'false');
+    window.clearTimeout(chromeTimer);
+    chromeTimer = 0;
+    dockEl.classList.remove('is-visible');
+    appDock.classList.remove('is-visible');
+    renderIsland();
+  }, 160);
+}
+
+function reopenFromClosed() {
+  returnClosedEl.setAttribute('aria-hidden', 'true');
+  app.dataset.return = 'closed';
+  window.location.reload();
+}
+
+/* ==========================================================================
+   System update: save, download, restart, splash
+   ========================================================================== */
+let updateInstalling = false;
+let updateNotifSkipped = false;
+
+function updateInfo() {
+  const available = state.system?.version !== APP_VERSION;
+  return {
+    available,
+    current: state.system?.version || BASE_VERSION,
+    latest: APP_VERSION,
+    installing: updateInstalling,
+    connected: network.isConnected(),
+    network: network.getInfo(),
+  };
+}
+
+function ensureUpdateNotification() {
+  if (!updateInfo().available || updateNotifSkipped) return;
+  if (state.system.pendingSplash === APP_VERSION) return;
+  if ((state.notifications || []).some((n) => n.id === UPDATE_NOTIF_ID)) return;
+  state.notifications.unshift({
+    id: UPDATE_NOTIF_ID,
+    app: 'settings',
+    title: 'System update available',
+    body: `HorizonOS v${APP_VERSION} is ready to install. Open Settings to update.`,
+    ts: Date.now(),
+  });
+  state.notifications = state.notifications.slice(0, 30);
+  persist();
+  syncNotificationDots();
+  if (isLaunchpadOpen()) { renderLaunchpadNotifications(); layoutLaunchpad(); }
+}
+
+function setUpdateProgress(percent, title, note) {
+  const p = Math.max(0, Math.min(100, Math.round(percent)));
+  const fill = updateProgressEl.querySelector('#up-fill');
+  const pct = updateProgressEl.querySelector('#up-percent');
+  const t = updateProgressEl.querySelector('#up-title');
+  const n = updateProgressEl.querySelector('#up-note');
+  if (fill) fill.style.width = `${p}%`;
+  if (pct) pct.textContent = `${p}%`;
+  if (title && t) t.textContent = title;
+  if (note && n) n.textContent = note;
+}
+
+function showUpdateProgress(show) {
+  if (!updateProgressEl) return;
+  updateProgressEl.classList.toggle('is-open', !!show);
+  updateProgressEl.setAttribute('aria-hidden', show ? 'false' : 'true');
+}
+
+function showUpdateSplash() {
+  if (!updateSplashEl) return;
+  updateSplashEl.classList.remove('is-leaving');
+  updateSplashEl.classList.add('is-open');
+  updateSplashEl.setAttribute('aria-hidden', 'false');
+  window.clearTimeout(chromeTimer);
+  chromeTimer = 0;
+  dockEl.classList.remove('is-visible');
+  appDock.classList.remove('is-visible');
+  renderIsland();
+}
+
+function hideUpdateSplash() {
+  if (!updateSplashEl || !updateSplashEl.classList.contains('is-open')) return;
+  updateSplashEl.classList.add('is-leaving');
+  window.setTimeout(() => {
+    updateSplashEl.classList.remove('is-open', 'is-leaving');
+    updateSplashEl.setAttribute('aria-hidden', 'true');
+    resumeAfterOverlay();
+    renderIsland();
+  }, prefersReducedMotion() ? 30 : 360);
+}
+
+function maybeShowUpdateSplash() {
+  if (state.system?.pendingSplash === APP_VERSION) {
+    state.system.version = APP_VERSION;
+    state.system.pendingSplash = '';
+    // Remove the update notification now that the update is installed.
+    state.notifications = (state.notifications || []).filter((n) => n.id !== UPDATE_NOTIF_ID);
+    persist();
+    window.setTimeout(() => showUpdateSplash(), 80);
+    return true;
+  }
+  ensureUpdateNotification();
+  return false;
+}
+
+async function startSystemUpdate() {
+  const info = updateInfo();
+  if (info.installing) return { ok: false, reason: 'busy' };
+  if (!info.available) return { ok: false, reason: 'latest' };
+  if (!network.isConnected()) {
+    pushNotification('settings', 'Update needs Wi-Fi', `Connect to Wi-Fi or turn Wi-Fi on to download HorizonOS v${APP_VERSION}.`, { silent: true });
+    return { ok: false, reason: 'offline' };
+  }
+  updateInstalling = true;
+  closeSoftKeyboard();
+  window.clearTimeout(chromeTimer);
+  chromeTimer = 0;
+  dockEl.classList.remove('is-visible');
+  appDock.classList.remove('is-visible');
+  setUpdateProgress(0, 'Updating HorizonOS', 'Saving your data…');
+  showUpdateProgress(true);
+  renderIsland();
+  await new Promise((r) => window.setTimeout(r, 380));
+  // 1. Save everything.
+  persist();
+  setUpdateProgress(24, 'Updating HorizonOS', 'Saving your data…');
+  await new Promise((r) => window.setTimeout(r, 420));
+  // 2. Download the update package.
+  setUpdateProgress(32, 'Downloading update', `Downloading HorizonOS v${APP_VERSION}…`);
+  const download = fetch('./manifest.json', { cache: 'no-store' }).catch(() => null);
+  for (let p = 36; p <= 78; p += 6) {
+    setUpdateProgress(p, 'Downloading update', `Downloading HorizonOS v${APP_VERSION}…`);
+    await new Promise((r) => window.setTimeout(r, 110));
+  }
+  await download;
+  setUpdateProgress(84, 'Almost ready', 'Preparing to restart…');
+  await new Promise((r) => window.setTimeout(r, 300));
+  // 3. Restart and activate.
+  setUpdateProgress(92, 'Restarting HorizonOS', 'Activating the update…');
+  await new Promise((r) => window.setTimeout(r, 480));
+  setUpdateProgress(100, 'Restarting HorizonOS', 'Activation complete');
+  state.system.version = APP_VERSION;
+  state.system.pendingSplash = APP_VERSION;
+  state.notifications = (state.notifications || []).filter((n) => n.id !== UPDATE_NOTIF_ID);
+  persist();
+  await new Promise((r) => window.setTimeout(r, 260));
+  try { window.location.reload(); } catch (_) { /* reload blocked */ }
+  // If the browser does not reload (for example in a sandboxed preview), show the splash directly.
+  window.setTimeout(() => {
+    updateInstalling = false;
+    showUpdateProgress(false);
+    if (!maybeShowUpdateSplash()) showUpdateSplash();
+  }, 1300);
+  return { ok: true };
+}
+
 /* ==========================================================================
    Shared actions: refresh, caches, notifications, fullscreen
    ========================================================================== */
 async function refreshAllData() {
+  if (!network.isConnected()) {
+    pushNotification('system', 'Wi-Fi is off', 'Turn Wi-Fi on to refresh weather and news.', { silent: true });
+    if (activeApp) appController?.refresh?.();
+    return;
+  }
   await Promise.allSettled([weather.load({ force: true }), news.load({ force: true })]);
   if (activeApp) appController?.refresh?.();
   pushNotification('system', 'Synced', 'Weather and news are up to date.');
@@ -3221,15 +3833,18 @@ async function clearAppCaches() {
 
 function pushNotification(appId, title, body, opts = {}) {
   const n = {
-    id: `n-${Date.now().toString(36)}-${Math.floor(Math.random() * 999)}`,
+    id: opts.id ? String(opts.id) : `n-${Date.now().toString(36)}-${Math.floor(Math.random() * 999)}`,
     app: String(appId || 'system'),
     title: String(title || 'Notification').slice(0, 80),
     body: String(body || '').slice(0, 200),
     ts: Date.now(),
   };
+  state.notifications = (state.notifications || []).filter((it) => it.id !== n.id);
   state.notifications.unshift(n);
   state.notifications = state.notifications.slice(0, 30);
   persist();
+  syncNotificationDots();
+  if (isLaunchpadOpen()) renderLaunchpadNotifications();
   if (isControlOpen()) syncControlCenter();
   if (!opts.silent) {
     const id = String(appId || 'system');
@@ -3356,6 +3971,7 @@ function openStackEditor(stackId = null) {
 function closeStackEditor(skipManager = false) {
   if (!isEditorOpen()) return;
   app.dataset.editor = 'closed';
+  blurInside(stackEditorEl);
   stackEditorEl.setAttribute('aria-hidden', 'true');
   closeSoftKeyboard();
   if (!skipManager && isManagerOpen()) { buildManagerCards(); renderManager(); }
@@ -3433,6 +4049,7 @@ function renderStackEditor() {
   }
   seAdd.disabled = atMax && !se.editId;
   seAdd.textContent = se.editId ? 'Save changes' : atMax ? 'Limit reached' : 'Add stack';
+  syncRealPreviewScale(stackEditorEl);
   try {
     seStage.firstElementChild?.animate([{ opacity: 0, transform: 'translateY(8px) scale(0.985)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)' });
   } catch (_) { /* ignore */ }
@@ -3535,7 +4152,7 @@ function ccMediaHTML() {
   const st = sound.getState();
   const active = st.playing || st.position > 0.4;
   if (!active) {
-    return `<div class="cc-media cc-media--idle"><span class="cc-media__art cc-media__art--idle">${icon('music', 22)}</span><div class="cc-media__text"><strong>Nothing playing</strong><small>Open Music for soundscapes</small></div><button class="cc-pill-btn ripple-host" type="button" data-cc-shortcut="music">${icon('play', 15)} Music</button></div>`;
+    return `<div class="cc-media cc-media--idle"><span class="cc-media__art cc-media__art--idle">${icon('music', 22)}</span><div class="cc-media__text"><strong>Nothing playing</strong><small>Open Music to add songs</small></div><button class="cc-pill-btn ripple-host" type="button" data-cc-shortcut="musicapp">${icon('music', 15)} Music</button></div>`;
   }
   return `
     <div class="cc-media">
@@ -3575,13 +4192,6 @@ function ccLiveItems() {
 function renderControlCenter() {
   if (!ccBody) return;
   const ui = state.ui;
-  const darkOn = state.theme.scheme === 'dark';
-  const wifiOn = !!ui.wifi;
-  const dndOn = !!ui.dnd;
-  const nightOn = !!ui.nightMode;
-  const live = ccLiveItems();
-  const notifs = state.notifications || [];
-  const now = Date.now();
   ccBody.innerHTML = `
     <header class="cc-head">
       <div><span class="cc-eyebrow">Control Center</span><h2 id="cc-datetime">${escapeHTML(ccDateLabel())}</h2></div>
@@ -3601,17 +4211,7 @@ function renderControlCenter() {
       <button class="cc-shortcut ripple-host" type="button" data-cc-shortcut="home"><span>${icon('home', 20)}</span><strong>Home</strong></button>
       <button class="cc-shortcut ripple-host" type="button" data-cc-shortcut="frame"><span>${icon('frame', 20)}</span><strong>Picture Frame</strong></button>
       <button class="cc-shortcut ripple-host" type="button" data-cc-shortcut="musicapp"><span>${icon('music', 20)}</span><strong>Music</strong></button>
-    </div>
-    <section class="cc-section">
-      <div class="cc-section__head"><span class="app-eyebrow">${icon('sparkle', 13)} Live activities</span><small data-cc-live-count>${live.length}</small></div>
-      <div class="cc-list" data-cc-live-list></div>
-      <p class="cc-empty" data-cc-live-empty>No live activities right now</p>
-    </section>
-    <section class="cc-section">
-      <div class="cc-section__head"><span class="app-eyebrow">${icon('bell', 13)} Notifications</span><button class="cc-link ripple-host" type="button" data-cc-clear-notifs hidden>Clear all</button><small data-cc-notif-count>${notifs.length}</small></div>
-      <div class="cc-list" data-cc-notif-list></div>
-      <p class="cc-empty" data-cc-notif-empty>No notifications</p>
-    </section>`;
+    </div>`;
   ccSeen = { tiles: new Set(), live: new Set(), notifs: new Set() };
   syncControlCenter();
 }
@@ -3676,7 +4276,7 @@ function ccTiles() {
   const darkOn = state.theme.scheme === 'dark';
   const nightOn = !!ui.nightMode || !!(night && night.active);
   return [
-    { key: 'wifi', id: 'wifi', icon: 'wifi', title: 'Wi-Fi', sub: ui.wifi ? ui.wifiName : 'Off', on: !!ui.wifi },
+    { key: 'wifi', id: 'wifi', icon: 'wifi', title: 'Wi-Fi', sub: ui.wifi ? (network.getInfo().connected ? network.getInfo().detail : network.getInfo().label) : 'Off', on: !!ui.wifi },
     { key: 'mute', id: 'mute', icon: ui.mute ? 'micOff' : 'mic', title: 'Mute', sub: ui.mute ? 'Mic muted' : 'Off', on: !!ui.mute },
     { key: 'dnd', id: 'dnd', icon: 'moon', title: 'Do Not Disturb', sub: ui.dnd ? 'On' : 'Off', on: !!ui.dnd },
     { key: 'dark', id: 'dark', icon: darkOn ? 'moon' : 'sun', title: darkOn ? 'Dark' : 'Light', sub: darkOn ? 'Dark mode on' : 'Light mode on', on: darkOn },
@@ -3748,9 +4348,14 @@ function closeControlCenter(skipResume = false) {
   app.dataset.control = 'closed';
   controlEl.setAttribute('aria-hidden', 'true');
   controlEl.style.removeProperty('--cc-pull');
+  controlEl.classList.remove('is-dragging');
   ccCloseDrag = null;
+  // Clear any drag transform after the closed state is applied so the panel
+  // slides up instead of jumping back to the top first.
+  window.requestAnimationFrame(() => { ccPanel.style.transform = ''; });
   // Changes made in Control Center are reflected in any open Settings panel.
   syncUiControls();
+  if (activeApp === 'settings') appController?.refresh?.();
   if (skipResume) { renderIsland(); return; }
   if (activeApp) { syncRotationPause(); renderIsland(); return; }
   resumeAfterOverlay();
@@ -3833,18 +4438,27 @@ ccHandle.addEventListener('pointerdown', (event) => {
   ccCloseDrag = { id: event.pointerId, y: event.clientY, dy: 0 };
   try { ccHandle.setPointerCapture(event.pointerId); } catch (_) { /* ignore */ }
 });
+ccHandle.addEventListener('pointerdown', () => {
+  controlEl.classList.add('is-dragging');
+});
 window.addEventListener('pointermove', (event) => {
   if (!ccCloseDrag || ccCloseDrag.id !== event.pointerId) return;
   const dy = Math.min(0, event.clientY - ccCloseDrag.y);
   ccCloseDrag.dy = dy;
-  ccPanel.style.transform = `translateY(${(dy * 0.85).toFixed(1)}px)`;
+  // Keep the -50% X centering while dragging; only move vertically.
+  ccPanel.style.transform = `translate(-50%, ${(dy * 0.85).toFixed(1)}px)`;
 }, { passive: true });
 window.addEventListener('pointerup', (event) => {
   if (!ccCloseDrag || ccCloseDrag.id !== event.pointerId) return;
   const dy = ccCloseDrag.dy;
   ccCloseDrag = null;
-  ccPanel.style.transform = '';
-  if (dy < -54) closeControlCenter();
+  controlEl.classList.remove('is-dragging');
+  if (dy < -54) {
+    // Keep the inline transform so the close animation starts from here.
+    closeControlCenter();
+  } else {
+    ccPanel.style.transform = '';
+  }
 });
 
 // Pull down from the top edge to open Control Center.
@@ -4341,6 +4955,13 @@ function startPictureFrame() {
   frameEl.setAttribute('aria-hidden', 'false');
   hideFrameExit();
   const snap = photos.snapshot();
+  if (!snap.items.length) {
+    app.dataset.frame = 'closed';
+    frameEl.setAttribute('aria-hidden', 'true');
+    pushNotification('photos', 'No photos yet', 'Add photos in the Photos app to use Picture Frame.', { silent: true });
+    resumeAfterOverlay();
+    return;
+  }
   frameIndex = clampNumber(snap.currentIndex || 0, 0, Math.max(0, snap.items.length - 1));
   pfCurrentId = null;
   syncRotationPause();
@@ -4573,6 +5194,9 @@ document.addEventListener('keydown', (event) => {
 
   if (key === 'Escape') {
     if (alarmState.active) { stopAlarmRing(); return; }
+    if (returnPromptOpen()) { closeReturnPrompt(); return; }
+    if (returnClosedOpen()) return;
+    hideUpdateSplash();
     if (softKb.classList.contains('is-open')) { closeSoftKeyboard(); return; }
     if (isEditorOpen()) { closeStackEditor(); return; }
     if (isControlOpen()) { closeControlCenter(); return; }
@@ -4603,8 +5227,19 @@ document.addEventListener('keydown', (event) => {
 /* ==========================================================================
    Init
    ========================================================================== */
+function bindUpdateAndReturnControls() {
+  document.getElementById('return-cancel')?.addEventListener('click', closeReturnPrompt);
+  document.getElementById('return-confirm')?.addEventListener('click', confirmReturn);
+  document.getElementById('return-reopen')?.addEventListener('click', reopenFromClosed);
+  returnPromptEl?.addEventListener('click', (event) => { if (event.target === returnPromptEl) closeReturnPrompt(); });
+  document.getElementById('update-splash-close')?.addEventListener('click', hideUpdateSplash);
+}
+
 buildMusicStatic();
 applyUiPrefs();
+bindUpdateAndReturnControls();
+sound.init().catch(() => {});
+maybeShowUpdateSplash();
 // Global guards: no browser context menu, long-press callout, or drag ghost on OS chrome.
 document.addEventListener('contextmenu', (event) => {
   const t = event.target;

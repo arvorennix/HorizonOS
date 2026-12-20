@@ -1,14 +1,18 @@
 import { appbar, icon, escapeHTML } from '../shared.js';
+import { ARCADE_META, ARCADE_LABELS, createArcadeGame } from './arcade.js';
 
 const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
 
 const GAME_META = [
-  { id: 'ttt', name: 'Tic-Tac-Toe', blurb: 'Three in a row', icon: 'grid', art: 'linear-gradient(140deg, #10245c 0%, #2f5fd6 52%, #7fb4ff 100%)' },
-  { id: 'memory', name: 'Memory Match', blurb: 'Find every pair', icon: 'layers', art: 'linear-gradient(140deg, #3d1458 0%, #9b3bc4 52%, #ff9ad5 100%)' },
-  { id: 'math', name: 'Quick Math', blurb: '45-second sprint', icon: 'sparkle', art: 'linear-gradient(140deg, #7a2b0a 0%, #d86a1e 52%, #ffd36e 100%)' },
-  { id: '2048', name: '2048', blurb: 'Merge to the top', icon: 'square', art: 'linear-gradient(140deg, #4d2b0a 0%, #b9822e 50%, #f3d27a 100%)' },
-  { id: 'reaction', name: 'Reaction Tap', blurb: 'Beat the green light', icon: 'speed', art: 'linear-gradient(140deg, #08382a 0%, #0f8f5f 52%, #7cf0b4 100%)' },
+  { id: 'ttt', name: 'Tic-Tac-Toe', blurb: 'Three in a row', icon: 'grid', cat: 'Classic', art: 'linear-gradient(140deg, #10245c 0%, #2f5fd6 52%, #7fb4ff 100%)' },
+  { id: 'memory', name: 'Memory Match', blurb: 'Find every pair', icon: 'layers', cat: 'Memory', art: 'linear-gradient(140deg, #3d1458 0%, #9b3bc4 52%, #ff9ad5 100%)' },
+  { id: 'math', name: 'Quick Math', blurb: '45-second sprint', icon: 'sparkle', cat: 'Quick', art: 'linear-gradient(140deg, #7a2b0a 0%, #d86a1e 52%, #ffd36e 100%)' },
+  { id: '2048', name: '2048', blurb: 'Merge to the top', icon: 'square', cat: 'Puzzle', art: 'linear-gradient(140deg, #4d2b0a 0%, #b9822e 50%, #f3d27a 100%)' },
+  { id: 'reaction', name: 'Reaction Tap', blurb: 'Beat the green light', icon: 'speed', cat: 'Reflex', art: 'linear-gradient(140deg, #08382a 0%, #0f8f5f 52%, #7cf0b4 100%)' },
+  ...ARCADE_META,
 ];
+const ARCADE_IDS = new Set(ARCADE_META.map((m) => m.id));
+const GAME_CATS = ['All', 'Quick', 'Puzzle', 'Reflex', 'Memory', 'Word', 'Strategy', 'Logic', 'Classic'];
 
 const MEMORY_GLYPHS = ['🚀', '🌙', '⭐', '🍋', '🌈', '🎧', '🔥', '🪐'];
 
@@ -55,6 +59,8 @@ function evaluateAchievements(g) {
     ['lightning', g.scores.reactionBest > 0 && g.scores.reactionBest <= 300],
     ['marathon', g.stats.played >= 10],
     ['collector', ['ttt', 'memory', 'math', '2048', 'reaction'].every((id) => g.playedGames.includes(id))],
+    ['arcade-explorer', ARCADE_META.filter((m) => g.playedGames.includes(m.id)).length >= 5],
+    ['puzzle-pro', Number(g.scores.puzzle) > 0 || Number(g.scores.lights) > 0],
   ];
   const fresh = [];
   for (const [id, ok] of tests) {
@@ -74,7 +80,10 @@ function bestLabel(g, id) {
     case 'math': return g.scores.mathBest ? `${g.scores.mathBest} pts` : 'No score yet';
     case '2048': return g.scores.game2048Best ? `${g.scores.game2048Best} pts` : 'No score yet';
     case 'reaction': return g.scores.reactionBest ? `${g.scores.reactionBest} ms` : 'No runs yet';
-    default: return '—';
+    default: {
+      if (ARCADE_IDS.has(id)) return g.scores[id] ? `${g.scores[id]}` : 'Not played';
+      return '—';
+    }
   }
 }
 
@@ -177,12 +186,14 @@ function tierFor(v) {
 export default {
   id: 'games',
   name: 'Games',
-  blurb: 'Five quick games for a break',
+  blurb: 'Fifteen games in one arcade store',
   accent: '#ff375f',
   mount(root, ctx) {
     const state = ctx.state;
     const g = ensureGames(state);
     let selected = null;
+    let hubCat = 'All';
+    let arcadeGame = null;
     let toast = '';
     let toastTimer = 0;
 
@@ -341,36 +352,53 @@ export default {
     /* ---------------- render: hub ---------------- */
     const hubHTML = () => {
       const played = g.stats.played;
+      const list = GAME_META.filter((m) => hubCat === 'All' || m.cat === hubCat);
+      const featured = ARCADE_META[0];
+      const showCenter = hubCat === 'All';
       return `
         <div class="app-page app-page--games gm-page">
           ${appbar(this, `${played} round${played === 1 ? '' : 's'} played · scores stay on this device`)}
           <div class="gm-body hide-scrollbar">
+            <section class="gm-hero" aria-label="Horizon Arcade">
+              <div class="gm-hero__copy">
+                <span class="gm-hero__eyebrow">${icon('store', 13, 2)} Horizon Arcade</span>
+                <h2>${GAME_META.length} games. Zero installs.</h2>
+                <p>Small, fast games that open instantly and keep your best scores on this device.</p>
+                <button class="gm-hero__cta ripple-host" type="button" data-gm-open="${featured.id}">${icon('play', 14)} Play ${escapeHTML(featured.name)}</button>
+              </div>
+              <div class="gm-hero__art" style="--gm-art:${featured.art}" aria-hidden="true"><span>${icon(featured.icon, 40, 1.7)}</span></div>
+            </section>
+            <div class="gm-cats" role="tablist" aria-label="Game categories">
+              ${GAME_CATS.map((c) => `<button class="gm-cat ripple-host${hubCat === c ? ' is-active' : ''}" type="button" role="tab" aria-selected="${hubCat === c}" data-gm-cat="${c}">${c}</button>`).join('')}
+            </div>
+            <div class="gm-section-head"><strong>${hubCat === 'All' ? 'Top picks' : hubCat}</strong><span>${list.length} game${list.length === 1 ? '' : 's'}</span></div>
             <div class="gm-grid">
-              ${GAME_META.map((m, i) => `
+              ${list.map((m, i) => `
                 <button class="gm-tile ripple-host" type="button" data-gm-open="${m.id}" style="--gm-art:${m.art};--i:${i}" aria-label="Play ${escapeHTML(m.name)}">
                   <span class="gm-tile__art" aria-hidden="true">
                     <span class="gm-tile__orb"></span>
-                    <span class="gm-tile__icon">${icon(m.icon, 26, 2)}</span>
+                    <span class="gm-tile__icon">${icon(m.icon, 28, 1.9)}</span>
+                    <span class="gm-tile__cat">${escapeHTML(m.cat || 'Game')}</span>
                     <span class="gm-tile__play">${icon('play', 15)}</span>
                   </span>
                   <span class="gm-tile__meta">
                     <strong>${escapeHTML(m.name)}</strong>
                     <small>${escapeHTML(m.blurb)}</small>
                   </span>
-                  <span class="gm-tile__best"><i>Best</i><b>${escapeHTML(bestLabel(g, m.id))}</b></span>
+                  <span class="gm-tile__best"><i>${escapeHTML(ARCADE_IDS.has(m.id) ? ARCADE_LABELS[m.id] || 'Best' : 'Best')}</i><b>${escapeHTML(bestLabel(g, m.id))}</b></span>
                 </button>`).join('')}
-              <button class="gm-tile gm-tile--center ripple-host" type="button" data-gm-open="game-center" style="--gm-art:linear-gradient(140deg,#4a3908 0%,#b38b16 52%,#ffe066 100%);--i:5" aria-label="Open Game Center">
+              ${showCenter ? `<button class="gm-tile gm-tile--center ripple-host" type="button" data-gm-open="game-center" style="--gm-art:linear-gradient(140deg,#4a3908 0%,#b38b16 52%,#ffe066 100%);--i:${list.length}" aria-label="Open Game Center">
                 <span class="gm-tile__art" aria-hidden="true">
                   <span class="gm-tile__orb"></span>
-                  <span class="gm-tile__icon">${icon('star', 26, 2)}</span>
+                  <span class="gm-tile__icon">${icon('star', 28, 2)}</span>
                   <span class="gm-tile__play">${icon('arrowRight', 15)}</span>
                 </span>
                 <span class="gm-tile__meta">
                   <strong>Game Center</strong>
                   <small>Trophies and records</small>
                 </span>
-                <span class="gm-tile__best"><i>Trophies</i><b>${g.achievements.length} / 8</b></span>
-              </button>
+                <span class="gm-tile__best"><i>Trophies</i><b>${g.achievements.length} / 10</b></span>
+              </button>` : ''}
             </div>
           </div>
         </div>`;
@@ -553,10 +581,12 @@ export default {
       if (selected === 'math') return mathHTML();
       if (selected === '2048') return board2048HTML();
       if (selected === 'reaction') return reactHTML();
+      if (arcadeGame) return arcadeGame.html();
       return '';
     };
 
     const renderStage = () => {
+      if (arcadeGame) return;
       const page = root.querySelector('.gm-play');
       if (!page) { render(); return; }
       page.innerHTML = stageHTML();
@@ -576,6 +606,7 @@ export default {
       }
       const scroller = root.querySelector('.gm-body');
       if (scroller) scroller.scrollTop = scrollTop;
+      if (arcadeGame) arcadeGame.mount(root.querySelector('.gm-play'));
       renderToast();
     };
 
@@ -587,8 +618,17 @@ export default {
       }
       if (!GAME_META.some((m) => m.id === id)) return;
       clearGameTimers();
+      if (arcadeGame) { arcadeGame.destroy(); arcadeGame = null; }
       selected = id;
-      if (id === 'ttt') { if (result) resetTtt(result.mark === 'X' ? 'O' : 'X'); }
+      if (ARCADE_IDS.has(id)) {
+        arcadeGame = createArcadeGame(id, {
+          scores: g.scores,
+          persist,
+          toast: (text) => flashToast(text),
+          recordResult,
+          headerHTML: (gid, statText) => headerHTML(gid, statText),
+        });
+      } else if (id === 'ttt') { if (result) resetTtt(result.mark === 'X' ? 'O' : 'X'); }
       else if (id === 'memory') startMemory();
       else if (id === 'math') startMath();
       else if (id === '2048') start2048();
@@ -598,6 +638,7 @@ export default {
 
     const leaveGame = () => {
       clearGameTimers();
+      if (arcadeGame) { arcadeGame.destroy(); arcadeGame = null; }
       selected = null;
       render();
     };
@@ -764,7 +805,16 @@ export default {
     const onClick = (event) => {
       const open = event.target.closest('[data-gm-open]');
       if (open) { openGame(open.dataset.gmOpen); return; }
+      const catBtn = event.target.closest('[data-gm-cat]');
+      if (catBtn) {
+        hubCat = catBtn.dataset.gmCat || 'All';
+        render();
+        const active = root.querySelector(`[data-gm-cat="${hubCat}"]`);
+        if (active) active.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+        return;
+      }
       if (event.target.closest('[data-gm-back]')) { leaveGame(); return; }
+      if (arcadeGame && arcadeGame.onClick(event)) return;
 
       const tttCell = event.target.closest('[data-gm-ttt]');
       if (tttCell) { tttClick(Number(tttCell.dataset.gmTtt)); return; }
@@ -821,6 +871,7 @@ export default {
     };
 
     const onKeyDown = (event) => {
+      if (arcadeGame && arcadeGame.onKey(event)) return;
       if (selected !== '2048' || !b2048) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const tag = event.target instanceof Element ? event.target.tagName : '';
@@ -844,6 +895,7 @@ export default {
       refresh() { renderStage(true); },
       destroy() {
         clearGameTimers();
+        if (arcadeGame) { arcadeGame.destroy(); arcadeGame = null; }
         window.clearTimeout(toastTimer);
         window.clearTimeout(memLockTimer);
         root.removeEventListener('click', onClick);
